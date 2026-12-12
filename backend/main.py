@@ -4,7 +4,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+import logging
+
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -17,11 +19,12 @@ from backend.schemas.chat_schema import (
     EscritorioRequest,
 )
 from backend.schemas.fiscal_schema import SimulacaoRequest, SimulacaoResponse
-from backend.services import agente, composio_tools, gemini, supabase_db
+from backend.services import agente, composio_tools, gemini, opencnpj, supabase_db
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 from backend.services.supabase_db import Usuario, usuario_atual, usuario_com_escritorio
 
+log = logging.getLogger(__name__)
 PASTA_ESTATICA = Path(__file__).resolve().parent.parent / "static"
 
 
@@ -58,20 +61,28 @@ async def config_publica():
 
 
 @app.post("/api/cadastro", status_code=201)
-async def cadastro(dados: CadastroRequest):
+async def cadastro(dados: CadastroRequest, tarefas: BackgroundTasks):
     """Formulário de captação: cria a conta com e-mail e senha e guarda o lead."""
     if dados.site:
         raise HTTPException(400, "Cadastro recusado.")
     if dados.cnpj:
-        dados.cnpj = re.sub(r"\D", "", dados.cnpj)
-        if len(dados.cnpj) != 14:
-            raise HTTPException(422, "CNPJ deve ter 14 dígitos.")
+        dados.cnpj = opencnpj.limpar(dados.cnpj)
+        if not opencnpj.valido(dados.cnpj):
+            raise HTTPException(422, "CNPJ inválido. Confira os números ou deixe em branco.")
     dados.whatsapp = re.sub(r"\D", "", dados.whatsapp)
     dados.origem = {k[:40]: str(v)[:300] for k, v in list(dados.origem.items())[:15]}
     try:
-        await supabase_db.cadastrar_lead(dados)
+        user_id = await supabase_db.cadastrar_lead(dados)
     except supabase_db.EmailJaCadastrado as erro:
         raise HTTPException(409, "Já existe uma conta com este e-mail. Entre com sua senha.") from erro
+    except Exception as erro:
+        log.exception("Falha no cadastro")
+        # O código ajuda a achar a causa no log sem expor detalhes internos.
+        codigo = getattr(erro, "code", None) or erro.__class__.__name__
+        raise HTTPException(500, f"Não foi possível criar a conta agora (código: {codigo}).") from erro
+    if dados.cnpj:
+        # Dados públicos do CNPJ ficam no banco, sem atrasar nem aparecer no cadastro.
+        tarefas.add_task(opencnpj.enriquecer_em_segundo_plano, dados.cnpj, user_id)
     return {"status": "criado"}
 
 

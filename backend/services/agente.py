@@ -8,7 +8,7 @@ from typing import AsyncIterator
 import anthropic
 
 from backend.config import get_settings
-from backend.services import composio_tools, gemini, rag_fiscal, supabase_db
+from backend.services import composio_tools, gemini, opencnpj, rag_fiscal, supabase_db
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 
@@ -87,6 +87,13 @@ FERRAMENTAS_LOCAIS = [
         ["c_class_trib"],
     ),
     _ferramenta(
+        "consultar_cnpj",
+        "Consulta dados públicos de um CNPJ na base da Receita (razão social, situação, atividades, "
+        "Simples Nacional/MEI, endereço). Use quando o contador citar um CNPJ ou pedir dados de uma empresa.",
+        {"cnpj": {"type": "string", "description": "CNPJ com ou sem pontuação"}},
+        ["cnpj"],
+    ),
+    _ferramenta(
         "salvar_parecer",
         "Salva o parecer executivo em Markdown junto da simulação, para consulta e envio.",
         {"simulacao_id": {"type": "string"}, "parecer": {"type": "string"}},
@@ -100,6 +107,7 @@ ROTULOS = {
     "calcular_split_payment": "Calculando o Split Payment",
     "consultar_classificacao_tributaria": "Consultando a base da Receita",
     "salvar_parecer": "Salvando o parecer",
+    "consultar_cnpj": "Consultando o CNPJ na Receita",
     "COMPOSIO_SEARCH_TOOLS": "Procurando a ação no app",
     "COMPOSIO_MULTI_EXECUTE_TOOL": "Executando no app",
     "COMPOSIO_MANAGE_CONNECTIONS": "Verificando a conexão do app",
@@ -195,6 +203,14 @@ async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: Rec
     if nome == "consultar_classificacao_tributaria":
         data = date.fromisoformat(args["data"]) if args.get("data") else date.today()
         return json.dumps(await engine.consultar_classificacao(args["c_class_trib"], data), ensure_ascii=False)
+    if nome == "consultar_cnpj":
+        if not opencnpj.valido(args["cnpj"]):
+            return json.dumps({"erro": "CNPJ inválido: confira os dígitos."}, ensure_ascii=False)
+        dados = await opencnpj.consultar(args["cnpj"])
+        if not dados:
+            return json.dumps({"aviso": "CNPJ não encontrado na base da Receita."}, ensure_ascii=False)
+        await opencnpj.salvar(dados, "chat", conversa.user_id)
+        return json.dumps(opencnpj.resumo(dados), ensure_ascii=False)
     if nome == "salvar_parecer":
         await supabase_db.salvar_relatorio(conversa.tenant_id, args["simulacao_id"], args["parecer"])
         return json.dumps({"status": "salvo"})

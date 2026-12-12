@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { getSupabase } from "@/lib/api";
+import { CampoSenha, senhaSegura } from "./CampoSenha";
 import { Logo } from "./Logo";
 
 /** Definição da nova senha, aberta pelo link de recuperação enviado por e-mail. */
@@ -13,6 +14,7 @@ export function NovaSenha({ aoConcluir }: { aoConcluir: () => void }) {
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     setErro(null);
+    if (!senhaSegura(senha)) return setErro("A senha ainda não atende a todas as regras.");
     setSalvando(true);
     const sb = await getSupabase();
     const { error } = await sb.auth.updateUser({ password: senha });
@@ -26,17 +28,9 @@ export function NovaSenha({ aoConcluir }: { aoConcluir: () => void }) {
       <form onSubmit={salvar} className="w-full max-w-md rounded-lg border border-border-dark bg-surface p-8">
         <Logo tamanho={24} />
         <h1 className="mt-8 text-h2 font-semibold">Crie uma nova senha</h1>
-        <input
-          required
-          type="password"
-          minLength={8}
-          autoFocus
-          autoComplete="new-password"
-          placeholder="Mínimo de 8 caracteres"
-          value={senha}
-          onChange={(e) => setSenha(e.target.value)}
-          className="mt-6 h-11 w-full rounded-md border border-border-dark bg-obsidian px-4 outline-none focus:border-electric-purple"
-        />
+        <div className="mt-6">
+          <CampoSenha valor={senha} aoAlterar={setSenha} novaSenha mostrarRegras autoFocus />
+        </div>
         {erro && <p className="mt-4 text-sm text-danger">{erro}</p>}
         <button
           disabled={salvando}

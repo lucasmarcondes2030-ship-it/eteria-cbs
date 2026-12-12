@@ -77,7 +77,7 @@ class EmailJaCadastrado(Exception):
     pass
 
 
-async def cadastrar_lead(dados) -> None:
+async def cadastrar_lead(dados) -> str:
     """Cria o usuário já confirmado (e-mail e senha), o escritório e o lead na tabela auxiliar."""
     db = await cliente_servico()
     try:
@@ -121,6 +121,7 @@ async def cadastrar_lead(dados) -> None:
             "tenant_id": tenant_id,
         }
     ).execute()
+    return user_id
 
 
 async def salvar_simulacao(tenant_id: str, nome_arquivo: str, ocr: dict, receita: dict, split: dict) -> str:

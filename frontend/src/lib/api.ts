@@ -28,7 +28,10 @@ async function erroDe(res: Response): Promise<ApiError> {
   let mensagem = `Erro ${res.status}`;
   try {
     const corpo = await res.json();
-    mensagem = typeof corpo.detail === "string" ? corpo.detail : mensagem;
+    if (typeof corpo.detail === "string") mensagem = corpo.detail;
+    // Erros de validação chegam como lista; o primeiro já diz o que corrigir.
+    else if (Array.isArray(corpo.detail) && corpo.detail[0]?.msg)
+      mensagem = String(corpo.detail[0].msg).replace(/^Value error, /, "");
   } catch {}
   return new ApiError(res.status, mensagem);
 }

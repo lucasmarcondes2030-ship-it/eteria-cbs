@@ -1,7 +1,8 @@
 """Modelos de entrada do chat e das integrações da Composio."""
+import re
 from typing import Literal, Optional
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 class ChatRequest(BaseModel):
@@ -35,6 +36,21 @@ class CadastroRequest(BaseModel):
     origem: dict[str, str] = Field(default_factory=dict)
     # Campo escondido no formulário: pessoas não preenchem, robôs costumam preencher.
     site: str = ""
+
+    @field_validator("senha")
+    @classmethod
+    def senha_segura(cls, senha: str) -> str:
+        # As mesmas regras mostradas no formulário.
+        regras = [
+            (r"[a-z]", "uma letra minúscula"),
+            (r"[A-Z]", "uma letra maiúscula"),
+            (r"[0-9]", "um número"),
+            (r"[^A-Za-z0-9]", "um símbolo"),
+        ]
+        faltando = [texto for padrao, texto in regras if not re.search(padrao, senha)]
+        if faltando:
+            raise ValueError("A senha precisa ter " + ", ".join(faltando) + ".")
+        return senha
 
 
 class EscritorioRequest(BaseModel):
