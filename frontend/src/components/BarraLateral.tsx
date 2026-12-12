@@ -206,7 +206,7 @@ export function BarraLateral({
                 <>
                   {memorias.length === 0 && (
                     <p className="px-3 py-3 text-xs leading-5 text-muted-grey">
-                      Diga &ldquo;lembre que...&rdquo; no chat e o Dimy guarda para as próximas conversas.
+                      O Dimy guarda sozinho o que você contar sobre seu escritório e seus clientes, para usar nas próximas conversas.
                     </p>
                   )}
                   {memorias.map((m) => (

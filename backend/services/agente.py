@@ -113,7 +113,8 @@ FERRAMENTAS_LOCAIS = [
         "lembrar",
         "Guarda um fato duradouro sobre o contador ou os clientes dele para usar nas próximas conversas "
         "(por exemplo: regime tributário, CNPJs dos clientes, ramo de atuação, preferências de resposta). "
-        "Use quando ele pedir para lembrar ou disser algo que valha para conversas futuras. Não guarde senhas.",
+        "Use quando ele pedir explicitamente para lembrar algo. Fatos ditos de passagem já são guardados "
+        "automaticamente depois da resposta. Não guarde senhas.",
         {"fato": {"type": "string", "description": "O fato em uma frase curta"}},
         ["fato"],
     ),
@@ -153,6 +154,7 @@ class Conversa:
 
 
 _conversas: dict[str, Conversa] = {}
+_tarefas: set[asyncio.Task] = set()
 
 
 def _declaracoes(ferramentas: list[dict]) -> list[types.Tool]:
@@ -303,6 +305,16 @@ def _mensagem_de_falha(erro: Exception) -> str:
     return "Não consegui responder agora. Tente de novo."
 
 
+async def _memorizar(conversa: Conversa, mensagem: str, resposta: str, memorias: list[dict]) -> None:
+    try:
+        novos = await gemini.extrair_memorias(mensagem, resposta, [m["conteudo"] for m in memorias])
+        dono = supabase_db.Usuario(id=conversa.user_id, email=None, tenant_id=conversa.tenant_id, nome_escritorio=None)
+        for fato in novos:
+            await supabase_db.salvar_memoria(dono, fato)
+    except Exception:
+        log.exception("Falha ao atualizar a memória do usuário")
+
+
 async def _gravar(conversa: Conversa, mensagem: str, simulacao_id: str | None, oculta: bool, tela: dict) -> None:
     """Grava o histórico do modelo e as mensagens da tela. Falha aqui não interrompe o chat."""
     mensagens = []
@@ -451,6 +463,11 @@ async def responder(
         texto_final += aviso
 
     await _gravar(conversa, mensagem, simulacao_id, oculta, tela)
+    if not oculta:
+        # Memória automática: o que o contador contou de duradouro fica para as próximas conversas.
+        tarefa = asyncio.create_task(_memorizar(conversa, mensagem, texto_final, memorias))
+        _tarefas.add(tarefa)  # referência até terminar, para a tarefa não ser descartada
+        tarefa.add_done_callback(_tarefas.discard)
 
     yield _evento("sugestoes", {"itens": await gemini.sugerir_perguntas(mensagem, texto_final)})
     yield _evento("fim", {})
