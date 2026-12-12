@@ -3,8 +3,8 @@ services:
     name: eteria-cbs
     runtime: docker
     # Plano gratuito: sem a calculadora em Java no contêiner, usando a versão online da Receita.
-    # Para rodar a calculadora local, troque para standard e ajuste as três variáveis abaixo
-    # (CALCULADORA_LOCAL=true e as URLs em 127.0.0.1).
+    # Para rodar a calculadora local, troque para standard, use ./Dockerfile.calculadora e ajuste
+    # as três variáveis abaixo (CALCULADORA_LOCAL=true e as URLs em 127.0.0.1).
     plan: free
     region: oregon
     dockerfilePath: ./Dockerfile

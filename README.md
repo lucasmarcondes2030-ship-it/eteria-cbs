@@ -83,6 +83,16 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # Window
 cd frontend && npm install && npm run dev                                # http://localhost:3000
 ```
 
+## Dois modos de deploy
+
+| Arquivo | Calculadora | Memória | Plano do Render |
+| --- | --- | --- | --- |
+| `Dockerfile` (padrão) | Online da Receita (`CALCULADORA_LOCAL=false`) | 512 MB | Free |
+| `Dockerfile.calculadora` | Local, em Java 25 (`CALCULADORA_LOCAL=true`) | 2 GB ou mais | Standard |
+
+No modo online, `RECEITA_CALC_INTERNAL_URL` aponta para
+`https://piloto-cbs.tributos.gov.br/servico/calculadora-consumo/api/calculadora`, o ambiente piloto oficial.
+
 ## Deploy no Render
 
 `render.yaml` cria o serviço `eteria-cbs` (Docker, plano Standard). Preencha no painel as variáveis marcadas
