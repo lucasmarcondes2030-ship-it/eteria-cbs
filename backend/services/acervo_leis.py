@@ -13,7 +13,11 @@ from pathlib import Path
 import httpx
 
 RAW = "https://raw.githubusercontent.com/ctresb/leis/main"
-INDICE = Path(__file__).resolve().parent.parent / "dados" / "indice_acervo.json.gz"
+DADOS = Path(__file__).resolve().parent.parent / "dados"
+INDICE = DADOS / "indice_acervo.json.gz"
+# No acervo a LC 214/2025 só tem a promulgação das partes vetadas; usamos o texto compilado
+# do Planalto, gerado por scripts/baixar_base_legal.py.
+LOCAIS = {("lei_complementar", "214"): DADOS / "lc-214-2025-compilada.md.gz"}
 PASTAS = {
     "lei": "leis-ordinarias",
     "lei_complementar": "leis-complementares",
@@ -43,6 +47,9 @@ def _caminho(tipo: str, numero: str, ano: int | None) -> str:
     if tipo not in PASTAS:
         raise NormaNaoEncontrada(f"Tipo de norma desconhecido: {tipo}.")
     chave = re.sub(r"[^\d\-]", "", numero or "")
+    local = LOCAIS.get((tipo, chave))
+    if local and (not ano or ano == 2025):
+        return f"local:{local}"
     candidatos = _indice()[tipo].get(chave, [])
     if ano:
         candidatos = [c for c in candidatos if c.startswith(f"{ano}/")]
@@ -55,6 +62,8 @@ def _caminho(tipo: str, numero: str, ano: int | None) -> str:
 
 
 async def _baixar(caminho: str) -> str:
+    if caminho.startswith("local:"):
+        return gzip.decompress(Path(caminho.removeprefix("local:")).read_bytes()).decode("utf-8")
     if caminho in _cache:
         _cache.move_to_end(caminho)
         return _cache[caminho]
