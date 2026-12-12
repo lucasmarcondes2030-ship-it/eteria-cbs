@@ -8,7 +8,7 @@ from typing import AsyncIterator
 from google.genai import types
 
 from backend.config import get_settings
-from backend.services import composio_tools, gemini, opencnpj, rag_fiscal, supabase_db
+from backend.services import acervo_leis, composio_tools, gemini, opencnpj, rag_fiscal, supabase_db
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 
@@ -22,8 +22,10 @@ Como responder:
 - Português do Brasil, claro e direto. Use tabelas Markdown quando comparar valores.
 - Números de tributo vêm sempre das ferramentas (calculadora oficial da Receita Federal,
   simulações salvas e cálculo de Split Payment). Nunca invente alíquota, valor ou artigo de lei.
-- Para dúvidas sobre a legislação, use buscar_legislacao e cite o título do trecho usado. Se a base
-  não trouxer o assunto, diga que não encontrou na base e responda só o que for consenso, indicando isso.
+- Para dúvidas sobre a reforma (CBS, IBS, IS), use buscar_legislacao e cite a lei e o artigo do trecho.
+- Para qualquer outra norma federal citada pelo número (CTN, Simples Nacional, Código Civil, decretos,
+  medidas provisórias, Constituição), use consultar_lei com o artigo ou um termo; cite a norma e o artigo.
+- Se nenhuma das duas trouxer o assunto, diga que não encontrou e responda só o que for consenso, indicando isso.
 - Quando houver simulação de nota, explique em linguagem de negócio: quanto será retido no Split Payment,
   quanto entra no caixa e o custo de capital de giro, comparando com o modelo atual.
 - Termine cada resposta com uma pergunta ou próximo passo útil para o contador.
@@ -90,6 +92,20 @@ FERRAMENTAS_LOCAIS = [
         ["cnpj"],
     ),
     _ferramenta(
+        "consultar_lei",
+        "Lê o texto de uma norma federal brasileira no acervo de legislação: Constituição, leis, leis "
+        "complementares, decretos, decretos-lei, medidas provisórias e emendas. Peça um artigo ou um termo "
+        "para trazer só o trecho útil.",
+        {
+            "tipo": {"type": "string", "enum": acervo_leis.TIPOS},
+            "numero": {"type": "string", "description": "Número da norma, por exemplo 5172 ou 2158-35; vazio para a Constituição"},
+            "ano": {"type": "integer", "description": "Ano da norma; necessário quando houver números repetidos"},
+            "artigo": {"type": "string", "description": "Artigo desejado, por exemplo 3 ou 156-A"},
+            "termo": {"type": "string", "description": "Palavra ou expressão a procurar no texto"},
+        },
+        ["tipo"],
+    ),
+    _ferramenta(
         "salvar_parecer",
         "Salva o parecer executivo em Markdown junto da simulação, para consulta e envio.",
         {"simulacao_id": {"type": "string"}, "parecer": {"type": "string"}},
@@ -104,6 +120,7 @@ ROTULOS = {
     "consultar_classificacao_tributaria": "Consultando a base da Receita",
     "salvar_parecer": "Salvando o parecer",
     "consultar_cnpj": "Consultando o CNPJ na Receita",
+    "consultar_lei": "Lendo a legislação",
     "COMPOSIO_SEARCH_TOOLS": "Procurando a ação no app",
     "COMPOSIO_MULTI_EXECUTE_TOOL": "Executando no app",
     "COMPOSIO_MANAGE_CONNECTIONS": "Verificando a conexão do app",
@@ -222,6 +239,18 @@ async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: Rec
             return json.dumps({"aviso": "CNPJ não encontrado na base da Receita."}, ensure_ascii=False)
         await opencnpj.salvar(dados, "chat", conversa.user_id)
         return json.dumps(opencnpj.resumo(dados), ensure_ascii=False)
+    if nome == "consultar_lei":
+        try:
+            resultado = await acervo_leis.consultar(
+                args["tipo"],
+                str(args.get("numero") or ""),
+                int(args["ano"]) if args.get("ano") else None,
+                args.get("artigo"),
+                args.get("termo"),
+            )
+        except acervo_leis.NormaNaoEncontrada as erro:
+            return json.dumps({"aviso": str(erro)}, ensure_ascii=False)
+        return json.dumps(resultado, ensure_ascii=False)
     if nome == "salvar_parecer":
         await supabase_db.salvar_relatorio(conversa.tenant_id, args["simulacao_id"], args["parecer"])
         return json.dumps({"status": "salvo"})

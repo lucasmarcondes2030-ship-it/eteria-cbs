@@ -90,6 +90,17 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # Window
 cd frontend && npm install && npm run dev                                # http://localhost:3000
 ```
 
+## Consulta de qualquer norma federal
+
+Além da base vetorial da reforma, o Dimy tem a ferramenta `consultar_lei`: lê na hora qualquer norma
+federal do acervo [ctresb/leis](https://github.com/ctresb/leis) (Constituição, leis, leis complementares,
+decretos, decretos-lei, medidas provisórias e emendas) e devolve o artigo ou os trechos com um termo.
+O índice fica em `backend/dados/indice_acervo.json.gz`; para atualizá-lo quando o acervo crescer:
+
+```bash
+GITHUB_TOKEN=$(gh auth token) python -m scripts.indexar_acervo
+```
+
 ## Dois modos de deploy
 
 | Arquivo | Calculadora | Memória | Plano do Render |
