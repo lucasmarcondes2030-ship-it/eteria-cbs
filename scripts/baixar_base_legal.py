@@ -6,7 +6,8 @@ Depois, carregue no Supabase com:
     python -m scripts.ingerir_base_legal base_legal/
 
 Fontes:
-- Acervo ctresb/leis (Markdown das fontes oficiais): EC 132/2023, LC 227/2026 e o Título VI
+- Acervo ctresb/leis (Markdown das fontes oficiais): EC 132/2023, LC 227/2026, Regulamento da CBS
+  (Decreto 12.955/2026 e alterações), atos conjuntos RFB/CGIBS, portarias e resoluções CGSN, e o Título VI
   da Constituição (Da Tributação e do Orçamento).
 - Planalto, para a LC 214/2025: no acervo ela só tem a promulgação das partes vetadas.
   O texto compilado é convertido para texto, sem os trechos riscados (redações revogadas).
@@ -25,6 +26,23 @@ NAVEGADOR = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140
 DO_ACERVO = {
     "ec-132-2023-sistema-tributario.md": "federal/emendas-constitucionais/2023/emc-132-2023-12-20.md",
     "lc-227-2026-comite-gestor-ibs.md": "federal/leis-complementares/2026/lcp-227-2026-01-13.md",
+    # Regulamento da CBS e alterações
+    "dec-12955-2026-regulamento-cbs.md": "federal/decretos/2026/dec-12955-2026-04-29.md",
+    "dec-13075-2026-altera-regulamento-cbs.md": "federal/decretos/2026/dec-13075-2026-07-21.md",
+    "dec-13133-2026-aliquotas-cbs-combustiveis.md": "federal/decretos/2026/dec-13133-2026-10-09.md",
+    # Atos da Receita, do Comitê Gestor do IBS e do Simples Nacional sobre a reforma
+    "portaria-rfb-549-2025-piloto-cbs.md": "reguladores/rfb/2025/rfb-sijut-144661.md",
+    "portaria-rfb-596-2025-piloto-cbs.md": "reguladores/rfb/2025/rfb-sijut-147431.md",
+    "ato-conjunto-rfb-cgibs-1-2025-obrigacoes.md": "reguladores/rfb/2025/rfb-sijut-148477.md",
+    "ato-conjunto-rfb-cgibs-2-2026.md": "reguladores/rfb/2026/rfb-sijut-151582.md",
+    "ato-conjunto-rfb-cgibs-3-2026.md": "reguladores/rfb/2026/rfb-sijut-151927.md",
+    "ato-conjunto-rfb-cgibs-4-2026-documentos-fiscais.md": "reguladores/rfb/2026/rfb-sijut-152616.md",
+    "ato-conjunto-rfb-cgibs-6-2026-cadastro.md": "reguladores/rfb/2026/rfb-sijut-153216.md",
+    "portaria-conjunta-mf-cgibs-7-2026-regulamentos.md": "reguladores/rfb/2026/rfb-sijut-150871.md",
+    "portaria-conjunta-mf-cgibs-14-2026-aliquotas.md": "reguladores/rfb/2026/rfb-sijut-153937.md",
+    "portaria-mf-3074-2026-cbs-combustiveis.md": "reguladores/rfb/2026/rfb-sijut-154060.md",
+    "resolucao-cgsn-186-2026-simples-regime-regular.md": "reguladores/rfb/2026/rfb-sijut-150653.md",
+    "resolucao-cgsn-194-2026-simples-regime-regular.md": "reguladores/rfb/2026/rfb-sijut-153801.md",
 }
 
 
