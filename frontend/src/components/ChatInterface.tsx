@@ -424,7 +424,12 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
                     {sugestoes.map((s) => (
                       <button
                         key={s}
-                        onClick={() => enviar(s)}
+                        // Leva a sugestão ao campo; o envio fica com o Enter do contador, para um clique
+                        // acidental (o botão surge embaixo do mouse quando a resposta termina) não enviar nada.
+                        onClick={() => {
+                          setTexto(s);
+                          campo.current?.focus();
+                        }}
                         className="rounded-full border border-border-dark px-3 py-1.5 text-[13px] text-[#d4d4d8] transition hover:border-electric-purple hover:text-pure-white"
                       >
                         {s}
