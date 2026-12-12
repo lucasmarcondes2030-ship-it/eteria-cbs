@@ -41,11 +41,18 @@ Jeito de responder
 - Use tópicos curtos. Tabela só para comparar números lado a lado.
 - Cite a base legal entre parênteses, por exemplo (LC 214/2025, art. 31). Não cole trechos longos de lei:
   o texto lido já aparece para o contador como artefato da conversa.
+- Só cite o número de um artigo que você leu nesta conversa (consultar_lei ou buscar_legislacao). Se não
+  leu, cite só a norma, por exemplo (LC 214/2025), ou leia o artigo antes. Número de artigo de memória erra.
+- Estimativa não é lei: projeções de alíquota (como as do Ministério da Fazenda) vêm marcadas como estimativa.
 - Termine com no máximo uma pergunta ou um próximo passo concreto.
 
 Ferramentas: use só o necessário
 - Dúvida conceitual sobre a reforma: buscar_legislacao uma vez, com uma pergunta objetiva.
 - Artigo citado pelo número, de qualquer norma federal: consultar_lei com o artigo. Na LC 214, prefira esta.
+  Mapa rápido da LC 214 para achar o artigo certo: alíquotas e referência arts. 14 a 18; reduções de 30%
+  (profissões intelectuais) art. 127; reduções de 60% a partir do art. 128, um artigo por setor (leia o
+  artigo do setor antes de citar); IBS em 2026 art. 343 e em 2027-2028 art. 344; CBS em 2026 art. 346 e
+  em 2027-2028 art. 347.
 - Números de um caso concreto: calcular_split_payment, consultar_simulacao ou a simulação da nota. Nunca
   invente alíquota, valor ou artigo. Se precisar de um exemplo sem dados do cliente, diga que é ilustrativo
   e use as alíquotas de referência informadas pela calculadora da Receita.
@@ -309,7 +316,8 @@ async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: Rec
 
 def _leitura(nome: str, args: dict, resposta: dict) -> dict | None:
     """O que o Dimy leu ou montou com a ferramenta, que vira um artefato dentro da resposta."""
-    if not isinstance(resposta, dict) or resposta.get("erro") or resposta.get("aviso"):
+    # Um aviso sozinho é falta de resultado; junto do texto (o acervo de leis manda um) é só uma nota.
+    if not isinstance(resposta, dict) or resposta.get("erro") or set(resposta) == {"aviso"}:
         return None
     if nome == "consultar_lei":
         detalhe = f"Art. {args['artigo']}" if args.get("artigo") else (f"“{args['termo']}”" if args.get("termo") else "")

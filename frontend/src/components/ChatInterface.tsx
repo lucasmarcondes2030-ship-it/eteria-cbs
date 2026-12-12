@@ -617,8 +617,8 @@ function MensagemView({
           </div>
         )}
         {!m.pendente && rotulos.length > 0 && (
-          <p className="mt-2 text-[12px] text-muted-grey">
-            Consultou: {rotulos.join(" · ")}
+          <p className="mt-2 flex items-center gap-1.5 text-[12px] text-muted-grey">
+            <CheckCircle2 size={12} className="shrink-0 text-success" /> {rotulos.join(" · ")}
           </p>
         )}
         {(m.avisos ?? []).map((aviso, i) => (
