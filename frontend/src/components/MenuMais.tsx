@@ -163,7 +163,7 @@ export function MenuMais({
       </div>
 
       <p className="border-t border-white/5 px-4 py-2.5 text-[11px] text-muted-grey">
-        Você escolhe o que o Eteria CBS pode fazer em cada app antes de conectar.
+        Você escolhe o que o Dimy pode fazer em cada app antes de conectar.
       </p>
     </div>
   );

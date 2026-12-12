@@ -13,11 +13,11 @@ import {
   salvarAtivos,
   type Conector,
 } from "@/lib/conectores";
+import { AGENTE, AvatarAgente } from "./AvatarAgente";
 import { ComposioAuthModal, type Acesso } from "./ComposioAuthModal";
 import { FileUploader } from "./FileUploader";
 import { Logo } from "./Logo";
 import { MenuMais } from "./MenuMais";
-import { Orbe } from "./Orbe";
 import { TaxComparisonCard } from "./TaxComparisonCard";
 
 type Ferramenta = { nome: string; rotulo: string };
@@ -59,7 +59,9 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   const [appModal, setAppModal] = useState<string | null>(null);
   const aguardandoApp = useRef<string | null>(null);
   const ocupadoRef = useRef(false);
-  const fimLista = useRef<HTMLDivElement>(null);
+  const rolagem = useRef<HTMLElement>(null);
+  // Enquanto o usuário estiver no fim da conversa, a tela acompanha cada trecho da resposta.
+  const grudadoNoFim = useRef(true);
   const campo = useRef<HTMLTextAreaElement>(null);
   const mensagensRef = useRef(mensagens);
   mensagensRef.current = mensagens;
@@ -81,8 +83,11 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   }, [conversaId]);
 
   useEffect(() => {
-    fimLista.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [mensagens]);
+    const el = rolagem.current;
+    // Na abertura, sem mensagens, a tela fica no topo para mostrar o Dimy.
+    if (!el || (mensagens.length === 0 && !mostrarUpload)) return;
+    if (grudadoNoFim.current) el.scrollTop = el.scrollHeight;
+  }, [mensagens, mostrarUpload]);
 
   // Altura do campo acompanha o texto, até o limite do max-h.
   useEffect(() => {
@@ -100,6 +105,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
       const { mostrar = true, simulacaoId = simulacaoFoco } = opcoes;
       if (ocupadoRef.current || !conteudo.trim()) return;
       ocupadoRef.current = true;
+      grudadoNoFim.current = true;
       setOcupado(true);
       setTexto("");
       setSugestoes([]);
@@ -270,21 +276,29 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
       </header>
 
       {/* Conversa */}
-      <main className="flex-1 overflow-y-auto">
+      <main
+        ref={rolagem}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          grudadoNoFim.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+        }}
+        className="flex-1 overflow-y-auto"
+      >
         <div className="mx-auto w-full max-w-[820px] px-4 pb-6">
           {vazio && (
             <section className="flex flex-col items-center pb-10 pt-[6vh] text-center">
-              <Orbe tamanho={112} aneis />
+              <AvatarAgente tamanho={112} destaque />
               <h1 className="mt-8 text-[40px] font-bold leading-tight tracking-tight">
-                Oi! Sou o Eteria CBS<span className="text-signal-orange">.</span>
+                Oi! Sou o {AGENTE.nome}<span className="text-signal-orange">.</span>
               </h1>
+              <p className="mt-2 text-muted-grey">Especialista em Reforma Tributária do Eteria CBS</p>
             </section>
           )}
 
           <div className="space-y-6">
             {vazio && (
               <div className="flex gap-4">
-                <Orbe tamanho={40} />
+                <AvatarAgente tamanho={40} />
                 <div className="space-y-3 pt-2 text-[17px] leading-relaxed">
                   <p>Oi, tudo bem! Eu ajudo você a entender a Reforma Tributária na prática.</p>
                   <p>
@@ -306,7 +320,6 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
               <FileUploader aoFechar={() => setMostrarUpload(false)} aoSimular={aoSimular} />
             </div>
           )}
-          <div ref={fimLista} />
         </div>
       </main>
 
@@ -397,7 +410,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
             </button>
           </form>
           <p className="mt-2 text-center text-xs text-muted-grey">
-            O Eteria CBS pode errar. Confira os valores antes de usar em obrigações.
+            O {AGENTE.nome} pode errar. Confira os valores antes de usar em obrigações.
           </p>
         </div>
       </div>
@@ -439,8 +452,9 @@ function MensagemView({ m, aoConectar }: { m: Mensagem; aoConectar: (toolkit: st
 
   return (
     <div className="flex gap-4">
-      <Orbe tamanho={40} />
-      <div className="min-w-0 flex-1 pt-2">
+      <AvatarAgente tamanho={40} />
+      <div className="min-w-0 flex-1 pt-0.5">
+        <p className="mb-1 text-sm font-semibold">{AGENTE.nome}</p>
         {m.ferramentas.length > 0 && (
           <div className="mb-3 flex flex-wrap gap-1.5">
             {m.ferramentas.map((f, i) => {

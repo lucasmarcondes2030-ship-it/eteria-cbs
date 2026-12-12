@@ -43,7 +43,7 @@ export function ComposioAuthModal({
             <span className="text-xs font-medium uppercase tracking-wider">Permissões</span>
           </div>
           <h2 className="mt-3 flex items-center gap-2 text-sub font-medium">
-            <img src={logoApp(toolkit)} alt="" className="h-5 w-5" />O que o Eteria CBS pode fazer no {nomeApp(toolkit)}?
+            <img src={logoApp(toolkit)} alt="" className="h-5 w-5" />O que o Dimy pode fazer no {nomeApp(toolkit)}?
           </h2>
           <div className="mt-5 space-y-2">
             {OPCOES.map((op) => (
