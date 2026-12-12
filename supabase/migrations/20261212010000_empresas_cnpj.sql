@@ -27,3 +27,6 @@ create index idx_empresas_cnpj_cnae on public.empresas_cnpj(cnae_principal);
 
 -- Sem políticas: só o backend, com a chave de serviço, lê e grava.
 alter table public.empresas_cnpj enable row level security;
+
+-- Permissão explícita para o backend (projetos novos não concedem automaticamente).
+grant select, insert, update, delete on public.empresas_cnpj to service_role;
