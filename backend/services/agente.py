@@ -21,7 +21,7 @@ from agno.run.agent import RunEvent
 from agno.tools.function import Function
 
 from backend.config import get_settings
-from backend.services import acervo_leis, composio_tools, gemini, opencnpj, rag_fiscal, supabase_db
+from backend.services import acervo_leis, carteira, composio_tools, gemini, opencnpj, rag_fiscal, supabase_db
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 
@@ -74,6 +74,16 @@ Apps do contador (Gmail, Agenda, Drive, Docs, Planilhas, Meet, Outlook, Teams, O
   frase para clicar no botão de conexão; a conversa continua sozinha depois do login.
 - Antes de enviar e-mail, criar arquivo ou marcar reunião, confirme destinatário e conteúdo, a menos que o
   contador já tenha dado tudo na mensagem.
+
+Carteira de clientes do contador
+- O resumo da carteira vem no contexto. Use listar_clientes para ver quem está em cada situação e
+  cadastrar_cliente quando o contador passar CPF ou CNPJ de um cliente (com faturamento anual, se souber).
+- A triagem é feita por regras: CPF acima do limite do nanoempreendedor precisa do CNPJ da pessoa física
+  ("CNPJ técnico") a partir de 01/01/2027; MEI perto ou acima do teto; Simples; regime regular.
+- Ajude o contador a agir: quem procurar primeiro, o que dizer ao cliente MEI ou autônomo em linguagem
+  simples, e o próximo passo concreto. Cole um post-it com o prazo quando combinarem uma ação.
+- Os limites (teto do MEI e do nanoempreendedor) estão em conferência: se o contador perguntar o valor
+  exato, use pesquisar_novidades.
 
 Post-its do contador
 - O quadro de post-its do contador vem no contexto, com o id de cada um. É o que ele quer ter à vista:
@@ -161,6 +171,28 @@ FERRAMENTAS_LOCAIS = [
         ["tipo"],
     ),
     _ferramenta(
+        "cadastrar_cliente",
+        "Cadastra um cliente do escritório na carteira pelo CPF ou CNPJ. CNPJ é completado com os dados da "
+        "Receita. Devolve a triagem: o que o cliente precisa fazer com a reforma.",
+        {
+            "documento": {"type": "string", "description": "CPF ou CNPJ, com ou sem pontuação"},
+            "nome": {"type": "string"},
+            "faturamento_anual": {"type": "number", "description": "Faturamento dos últimos 12 meses, em reais"},
+            "email": {"type": "string"},
+            "telefone": {"type": "string"},
+        },
+        ["documento"],
+    ),
+    _ferramenta(
+        "listar_clientes",
+        "Lista os clientes da carteira com a triagem. Filtre por categoria para responder quem precisa agir.",
+        {
+            "categoria": {"type": "string", "enum": list(carteira.CATEGORIAS)},
+            "busca": {"type": "string", "description": "Parte do nome ou do documento"},
+        },
+        [],
+    ),
+    _ferramenta(
         "colar_postit",
         "Cola um post-it no quadro do contador, à vista na barra lateral. Use para prazos, pendências, "
         "lembretes e dados de clientes que ele queira guardar.",
@@ -204,6 +236,8 @@ ROTULOS = {
     "consultar_lei": "Lendo a legislação",
     "pesquisar_novidades": "Pesquisando novidades",
     "colar_postit": "Colando um post-it",
+    "cadastrar_cliente": "Cadastrando o cliente",
+    "listar_clientes": "Consultando a carteira",
     "editar_postit": "Editando um post-it",
     "apagar_postit": "Tirando um post-it",
     "COMPOSIO_SEARCH_TOOLS": "Procurando a ação no app",
@@ -308,6 +342,14 @@ def _entrada_valida(entrada, ferramenta: dict | None) -> bool:
 
 
 async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: ReceitaEngine) -> str:
+    if nome == "cadastrar_cliente":
+        cliente = await carteira.cadastrar(args, conversa.tenant_id, conversa.user_id)
+        return json.dumps(_cliente_curto(cliente), ensure_ascii=False)
+    if nome == "listar_clientes":
+        clientes = await carteira.listar(conversa.tenant_id, args.get("categoria"), args.get("busca"))
+        return json.dumps(
+            {"quantidade": len(clientes), "clientes": [_cliente_curto(c) for c in clientes[:40]]}, ensure_ascii=False
+        )
     if nome == "colar_postit":
         postit = await supabase_db.criar_postit(conversa.user_id, conversa.tenant_id, args["texto"], args.get("cor") or "amarelo", "dimy")
         return json.dumps({"colado": True, "id": postit["id"]}, ensure_ascii=False)
@@ -507,6 +549,27 @@ def _ferramentas(conversa: Conversa, engine: ReceitaEngine, pendentes: list[str]
     return lista
 
 
+def _cliente_curto(c: dict) -> dict:
+    t = c.get("triagem") or {}
+    return {
+        "nome": c.get("nome"),
+        "documento": c.get("documento"),
+        "faturamento_anual": c.get("faturamento_anual"),
+        "mei": c.get("opcao_mei"),
+        "simples": c.get("opcao_simples"),
+        "situacao": c.get("situacao_cadastral"),
+        "categoria": t.get("rotulo"),
+        "acao": t.get("acao"),
+    }
+
+
+def _resumo_carteira(resumo: dict | None) -> str:
+    if not resumo or not resumo.get("total"):
+        return "Carteira de clientes: nenhum cliente cadastrado ainda."
+    partes = [f"{c['quantidade']} {c['rotulo'].lower()}" for c in resumo["categorias"]]
+    return f"Carteira de clientes: {resumo['total']} clientes ({'; '.join(partes)})."
+
+
 def _quadro(postits: list[dict]) -> str:
     if not postits:
         return "Quadro de post-its do contador: vazio."
@@ -514,7 +577,13 @@ def _quadro(postits: list[dict]) -> str:
     return "Quadro de post-its do contador (id, cor, texto):\n" + "\n".join(linhas)
 
 
-def _criar_agente(conversa: Conversa, engine: ReceitaEngine, pendentes: list[str], postits: list[dict] | None = None) -> Agent:
+def _criar_agente(
+    conversa: Conversa,
+    engine: ReceitaEngine,
+    pendentes: list[str],
+    postits: list[dict] | None = None,
+    resumo_carteira: dict | None = None,
+) -> Agent:
     settings = get_settings()
     return Agent(
         name="Dimy",
@@ -536,7 +605,7 @@ def _criar_agente(conversa: Conversa, engine: ReceitaEngine, pendentes: list[str
         markdown=True,
         # Data e hora de hoje no contexto, para situar a transição da reforma.
         add_datetime_to_context=True,
-        additional_context=_quadro(postits or []),
+        additional_context=_resumo_carteira(resumo_carteira) + "\n\n" + _quadro(postits or []),
     )
 
 
@@ -567,7 +636,12 @@ async def responder(
         # Sem a tabela de post-its o Dimy responde normalmente; o motivo fica no log.
         log.warning("Post-its indisponíveis", exc_info=True)
         postits = []
-    agente = _criar_agente(conversa, engine, pendentes, postits)
+    try:
+        resumo_carteira = carteira.resumo(await carteira.listar(conversa.tenant_id))
+    except Exception:
+        log.warning("Carteira indisponível", exc_info=True)
+        resumo_carteira = None
+    agente = _criar_agente(conversa, engine, pendentes, postits, resumo_carteira)
     conteudo = mensagem if not simulacao_id else f"{mensagem}\n\n[simulacao_id em foco: {simulacao_id}]"
 
     try:

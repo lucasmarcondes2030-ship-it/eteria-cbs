@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowLeft, Brain, FileText, LogOut, PanelLeftClose, PanelLeftOpen, Plug, Sparkles, StickyNote, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Brain, FileText, LogOut, PanelLeftClose, PanelLeftOpen, Plug, Sparkles, StickyNote, Users, X, type LucideIcon } from "lucide-react";
 import { brl } from "@/lib/api";
 import { AGENTE } from "./AvatarAgente";
 import { QuadroPostits, type Postit } from "./QuadroPostits";
@@ -92,6 +92,7 @@ export function BarraLateral({
   setPostits,
   aoSimular,
   aoConectores,
+  aoCarteira,
   aoAbrirSimulacao,
   aoEsquecer,
   aoSair,
@@ -105,6 +106,7 @@ export function BarraLateral({
   setPostits: (f: (l: Postit[]) => Postit[]) => void;
   aoSimular: () => void;
   aoConectores: () => void;
+  aoCarteira: () => void;
   aoAbrirSimulacao: (s: SimulacaoResumo) => void;
   aoEsquecer: (id: string) => void;
   aoSair: () => void;
@@ -146,6 +148,7 @@ export function BarraLateral({
           </button>
           <IconeRail icone={Sparkles} rotulo="Simular nota fiscal" onClick={aoSimular} destaque />
           <span className="my-1 h-px w-8 bg-border-dark" />
+          <IconeRail icone={Users} rotulo="Carteira de clientes" onClick={aoCarteira} />
           <IconeRail icone={StickyNote} rotulo="Post-its" onClick={() => abrir("postits")} />
           <IconeRail icone={FileText} rotulo="Notas simuladas" onClick={() => abrir("notas")} />
           <IconeRail icone={Brain} rotulo="O que o Dimy lembra" onClick={() => abrir("memoria")} />
@@ -174,6 +177,7 @@ export function BarraLateral({
 
                 <span className="mx-3 my-4 block h-px bg-border-dark" />
                 <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-wider text-muted-grey">Com o {AGENTE.nome}</p>
+                <ItemPainel icone={Users} titulo="Carteira de clientes" descricao="MEIs, CNPJ técnico e quem precisa agir" onClick={executar(aoCarteira)} />
                 <ItemPainel icone={StickyNote} titulo="Post-its" descricao={postits.length ? `${postits.length} no quadro` : "Lembretes, prazos e pendências"} onClick={() => setVista("postits")} />
                 <ItemPainel icone={FileText} titulo="Notas simuladas" descricao={`${simulacoes.length} simulação(ões) guardada(s)`} onClick={() => setVista("notas")} />
                 <ItemPainel icone={Brain} titulo="Memória" descricao="O que o Dimy sabe de você" onClick={() => setVista("memoria")} />
