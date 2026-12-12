@@ -55,6 +55,11 @@ class Settings(BaseSettings):
         "hubspot",
     ]
 
+    # Carteira de clientes: teto anual do MEI e limite do nanoempreendedor (50% do teto), dispensado
+    # do CNPJ da pessoa física. Valores em conferência: mude aqui se a lei mudar.
+    teto_mei: float = 81000.0
+    limite_nanoempreendedor: float = 40500.0
+
     # Taxa mensal usada para estimar o custo de capital de giro do Split Payment (CDI aproximado).
     taxa_capital_giro_mensal: float = 1.0
 

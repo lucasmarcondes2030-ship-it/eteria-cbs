@@ -20,6 +20,7 @@ import { ComposioAuthModal, type Acesso } from "./ComposioAuthModal";
 import { FileUploader } from "./FileUploader";
 import { Historico, type ConversaResumo } from "./Historico";
 import { MenuMais } from "./MenuMais";
+import { Carteira } from "./Carteira";
 import { ArtefatoCompacto, CartaoLeitura, PainelArtefato, type Leitura } from "./Artefatos";
 
 type Ferramenta = { nome: string; rotulo: string };
@@ -62,6 +63,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   const [memorias, setMemorias] = useState<Memoria[]>([]);
   const [postits, setPostits] = useState<Postit[]>([]);
   const [artefatoAberto, setArtefatoAberto] = useState<Leitura | null>(null);
+  const [carteiraAberta, setCarteiraAberta] = useState(false);
   const [pedidoMenu, setPedidoMenu] = useState(0);
   const [pedidoHistorico, setPedidoHistorico] = useState(0);
   const [appModal, setAppModal] = useState<string | null>(null);
@@ -339,6 +341,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
         setPostits={setPostits}
         aoSimular={() => setMostrarUpload(true)}
         aoConectores={abrirConectores}
+        aoCarteira={() => setCarteiraAberta(true)}
         aoAbrirSimulacao={abrirSimulacao}
         aoEsquecer={esquecer}
         aoSair={sair}
@@ -541,6 +544,14 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
         pedidoAbrir={pedidoHistorico}
       />
 
+      <Carteira
+        aberto={carteiraAberta}
+        aoFechar={() => setCarteiraAberta(false)}
+        aoPerguntar={(t) => {
+          setTexto(t);
+          setTimeout(() => campo.current?.focus(), 0);
+        }}
+      />
       <PainelArtefato item={artefatoAberto} aoFechar={() => setArtefatoAberto(null)} />
       <ComposioAuthModal toolkit={appModal} aoFechar={() => setAppModal(null)} aoConfirmar={confirmarAcesso} />
     </div>

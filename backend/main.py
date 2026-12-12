@@ -21,7 +21,7 @@ from backend.schemas.chat_schema import (
     EscritorioRequest,
 )
 from backend.schemas.fiscal_schema import SimulacaoRequest, SimulacaoResponse
-from backend.services import agente, composio_tools, gemini, opencnpj, supabase_db
+from backend.services import agente, carteira, composio_tools, gemini, opencnpj, supabase_db
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 from backend.services.supabase_db import Usuario, usuario_atual, usuario_com_escritorio
@@ -264,6 +264,52 @@ async def editar_postit(postit_id: str, dados: PostitEntrada, usuario: Usuario =
 @app.delete("/api/postits/{postit_id}", status_code=204)
 async def apagar_postit(postit_id: str, usuario: Usuario = Depends(usuario_com_escritorio)):
     await supabase_db.apagar_postit(usuario.id, postit_id)
+
+
+class ClienteEntrada(BaseModel):
+    documento: str | None = Field(default=None, max_length=20)
+    nome: str | None = Field(default=None, max_length=200)
+    email: str | None = Field(default=None, max_length=200)
+    telefone: str | None = Field(default=None, max_length=40)
+    faturamento_anual: float | None = Field(default=None, ge=0)
+    observacoes: str | None = Field(default=None, max_length=1000)
+
+
+class ImportacaoClientes(BaseModel):
+    clientes: list[ClienteEntrada] = Field(max_length=carteira.LIMITE_IMPORTACAO)
+
+
+@app.get("/api/clientes")
+async def clientes(categoria: str | None = None, busca: str | None = None, usuario: Usuario = Depends(usuario_com_escritorio)):
+    lista = await carteira.listar(usuario.tenant_id, categoria, busca)
+    todos = lista if not (categoria or busca) else await carteira.listar(usuario.tenant_id)
+    return {"clientes": lista, "resumo": carteira.resumo(todos)}
+
+
+@app.post("/api/clientes", status_code=201)
+async def cadastrar_cliente(dados: ClienteEntrada, usuario: Usuario = Depends(usuario_com_escritorio)):
+    try:
+        return await carteira.cadastrar(dados.model_dump(), usuario.tenant_id, usuario.id)
+    except ValueError as erro:
+        raise HTTPException(422, str(erro)) from erro
+
+
+@app.post("/api/clientes/importar")
+async def importar_clientes(dados: ImportacaoClientes, usuario: Usuario = Depends(usuario_com_escritorio)):
+    return await carteira.importar([c.model_dump() for c in dados.clientes], usuario.tenant_id, usuario.id)
+
+
+@app.patch("/api/clientes/{cliente_id}")
+async def editar_cliente(cliente_id: str, dados: ClienteEntrada, usuario: Usuario = Depends(usuario_com_escritorio)):
+    cliente = await carteira.atualizar(usuario.tenant_id, cliente_id, dados.model_dump(exclude_unset=True))
+    if not cliente:
+        raise HTTPException(404, "Cliente não encontrado.")
+    return cliente
+
+
+@app.delete("/api/clientes/{cliente_id}", status_code=204)
+async def apagar_cliente(cliente_id: str, usuario: Usuario = Depends(usuario_com_escritorio)):
+    await carteira.apagar(usuario.tenant_id, cliente_id)
 
 
 @app.post("/api/chat")
