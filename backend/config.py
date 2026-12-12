@@ -3,6 +3,9 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Ambiente piloto oficial da calculadora da Receita, o mesmo que o repositório da Receita consulta.
+CALCULADORA_ONLINE = "https://piloto-cbs.tributos.gov.br/servico/calculadora-consumo/api/calculadora"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=(".env", ".env.local"), extra="ignore")
@@ -14,9 +17,11 @@ class Settings(BaseSettings):
     supabase_anon_key: str = ""
     supabase_service_role_key: str = ""
 
-    # A calculadora da Receita responde em /api/calculadora; a saúde fica na porta de gestão.
-    receita_calc_internal_url: str = "http://127.0.0.1:8080/api/calculadora"
-    receita_calc_health_url: str = "http://127.0.0.1:9101/health"
+    # true: calculadora em Java no mesmo contêiner; false: versão online oficial da Receita.
+    calculadora_local: bool = True
+    # Vazias, as URLs seguem o modo acima (ver model_post_init).
+    receita_calc_internal_url: str = ""
+    receita_calc_health_url: str = ""
 
     app_base_url: str = "http://localhost:10000"
     environment: str = "development"
@@ -48,6 +53,15 @@ class Settings(BaseSettings):
 
     # Taxa mensal usada para estimar o custo de capital de giro do Split Payment (CDI aproximado).
     taxa_capital_giro_mensal: float = 1.0
+
+    def model_post_init(self, _contexto) -> None:
+        if self.calculadora_local:
+            base, saude = "http://127.0.0.1:8080/api/calculadora", "http://127.0.0.1:9101/health"
+        else:
+            base = CALCULADORA_ONLINE
+            saude = f"{CALCULADORA_ONLINE}/dados-abertos/versao"
+        self.receita_calc_internal_url = self.receita_calc_internal_url or base
+        self.receita_calc_health_url = self.receita_calc_health_url or saude
 
 
 @lru_cache
