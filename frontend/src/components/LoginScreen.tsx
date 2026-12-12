@@ -52,8 +52,9 @@ function Campo({ rotulo, opcional, children }: { rotulo: string; opcional?: bool
   );
 }
 
-export function LoginScreen() {
-  const [aba, setAba] = useState<Aba>("cadastro");
+export function LoginScreen({ mensagemInicial = null }: { mensagemInicial?: string | null }) {
+  // Quem volta de um link de e-mail com problema cai direto em "Recuperar a senha".
+  const [aba, setAba] = useState<Aba>(mensagemInicial ? "recuperar" : "cadastro");
   const [etapa, setEtapa] = useState(0);
   const [form, setForm] = useState({
     nome: "",
@@ -67,7 +68,7 @@ export function LoginScreen() {
     site: "",
   });
   const [carregando, setCarregando] = useState(false);
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(mensagemInicial);
   const [aviso, setAviso] = useState<string | null>(null);
 
   const definir = <K extends keyof typeof form>(campo: K, valor: (typeof form)[K]) =>

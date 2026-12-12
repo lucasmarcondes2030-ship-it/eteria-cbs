@@ -14,6 +14,8 @@ export default function Home() {
   const [estado, setEstado] = useState<Estado>({ fase: "carregando" });
   // Quem chega pelo link de recuperação define a nova senha antes de entrar no chat.
   const recuperando = useRef(false);
+  // Erro do link do e-mail (por exemplo, link vencido), mostrado na tela de entrada.
+  const [avisoLink, setAvisoLink] = useState<string | null>(null);
 
   const carregar = useCallback(async () => {
     // Prévia da interface sem login, só no servidor de desenvolvimento (localhost:3000/?previa).
@@ -36,6 +38,13 @@ export default function Home() {
 
   useEffect(() => {
     let cancelar: (() => void) | undefined;
+    // Lido antes de criar o cliente do Supabase, que limpa o endereço ao processar o link.
+    // O aviso PASSWORD_RECOVERY pode chegar antes de a página começar a escutar.
+    const hash = new URLSearchParams(window.location.hash.slice(1));
+    if (hash.get("type") === "recovery") recuperando.current = true;
+    if (hash.get("error_code") === "otp_expired")
+      setAvisoLink("O link expirou ou já foi usado. Peça um novo em Esqueci a senha.");
+    else if (hash.get("error_description")) setAvisoLink(hash.get("error_description"));
     carregar();
     getSupabase().then((sb) => {
       const { data } = sb.auth.onAuthStateChange((evento) => {
@@ -53,7 +62,7 @@ export default function Home() {
     return <div className="flex min-h-dvh items-center justify-center text-muted-grey">Carregando...</div>;
   if (estado.fase === "erro")
     return <div className="flex min-h-dvh items-center justify-center text-danger">{estado.mensagem}</div>;
-  if (estado.fase === "login") return <LoginScreen />;
+  if (estado.fase === "login") return <LoginScreen mensagemInicial={avisoLink} />;
   if (estado.fase === "nova-senha")
     return (
       <NovaSenha
