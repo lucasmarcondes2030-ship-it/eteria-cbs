@@ -3,6 +3,7 @@
 O backend usa a chave de serviço e filtra sempre pelo tenant do usuário autenticado.
 As políticas de RLS do banco continuam protegendo qualquer acesso direto do navegador.
 """
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from supabase_auth.errors import AuthApiError
 
 from backend.config import get_settings
 
+log = logging.getLogger(__name__)
 _cliente: AsyncClient | None = None
 
 
@@ -131,17 +133,24 @@ async def salvar_simulacao(
     tenant_id: str, nome_arquivo: str, ocr: dict, receita: dict, split: dict, arquivo_path: str | None = None
 ) -> str:
     db = await cliente_servico()
-    linha = await db.table("simulacoes_fiscais").insert(
-        {
-            "tenant_id": tenant_id,
-            "nome_arquivo": nome_arquivo,
-            "dados_extraidos_ocr": ocr,
-            "resultado_receita_rtc": receita,
-            "impacto_split_payment": split,
-            # Só aceita arquivo da pasta do próprio escritório no bucket.
-            "arquivo_path": arquivo_path if arquivo_path and arquivo_path.startswith(f"{tenant_id}/") else None,
-        }
-    ).execute()
+    dados = {
+        "tenant_id": tenant_id,
+        "nome_arquivo": nome_arquivo,
+        "dados_extraidos_ocr": ocr,
+        "resultado_receita_rtc": receita,
+        "impacto_split_payment": split,
+        # Só aceita arquivo da pasta do próprio escritório no bucket.
+        "arquivo_path": arquivo_path if arquivo_path and arquivo_path.startswith(f"{tenant_id}/") else None,
+    }
+    try:
+        linha = await db.table("simulacoes_fiscais").insert(dados).execute()
+    except Exception as erro:
+        # Banco criado antes da coluna arquivo_path: grava sem o arquivo em vez de perder a simulação.
+        if "arquivo_path" not in str(erro):
+            raise
+        log.warning("Coluna arquivo_path ausente: rode supabase/instalacao_completa.sql de novo.")
+        dados.pop("arquivo_path")
+        linha = await db.table("simulacoes_fiscais").insert(dados).execute()
     return linha.data[0]["id"]
 
 

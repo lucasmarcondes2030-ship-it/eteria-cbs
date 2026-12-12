@@ -133,7 +133,11 @@ async def simular_reforma(
     usuario: Usuario = Depends(usuario_com_escritorio),
     eng: ReceitaEngine = Depends(engine),
 ):
-    reforma = await eng.calcular(dados.nota, dados.ano_fato_gerador, dados.classificacoes)
+    try:
+        reforma = await eng.calcular(dados.nota, dados.ano_fato_gerador, dados.classificacoes)
+    except httpx.HTTPError as erro:
+        log.exception("Calculadora da Receita indisponível")
+        raise HTTPException(502, "A calculadora da Receita não respondeu agora. Tente de novo em instantes.") from erro
     valor_bruto = dados.nota.totais.valor_total_nota or sum(i.valor_total for i in dados.nota.itens)
     split = calcular_split_payment(
         valor_bruto,
@@ -152,14 +156,19 @@ async def simular_reforma(
         "iss": t.valor_iss,
         "total": round(t.valor_icms + t.valor_icms_st + t.valor_ipi + t.valor_pis + t.valor_cofins + t.valor_iss, 2),
     }
-    simulacao_id = await supabase_db.salvar_simulacao(
-        usuario.tenant_id,
-        dados.nome_arquivo,
-        dados.nota.model_dump(),
-        {**reforma.model_dump(), "ano_fato_gerador": dados.ano_fato_gerador, "tributos_atuais": atuais},
-        split.model_dump(),
-        dados.arquivo_path,
-    )
+    try:
+        simulacao_id = await supabase_db.salvar_simulacao(
+            usuario.tenant_id,
+            dados.nome_arquivo,
+            dados.nota.model_dump(),
+            {**reforma.model_dump(), "ano_fato_gerador": dados.ano_fato_gerador, "tributos_atuais": atuais},
+            split.model_dump(),
+            dados.arquivo_path,
+        )
+    except Exception as erro:
+        log.exception("Falha ao gravar a simulação")
+        codigo = getattr(erro, "code", None) or erro.__class__.__name__
+        raise HTTPException(500, f"O cálculo funcionou, mas não consegui guardar a simulação (código: {codigo}).") from erro
     return SimulacaoResponse(
         simulacao_id=simulacao_id, nota=dados.nota, tributos_atuais=atuais, tributos_reforma=reforma, split_payment=split
     )
