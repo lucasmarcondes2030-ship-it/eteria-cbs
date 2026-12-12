@@ -1,22 +1,22 @@
 import { api } from "./api";
 
 /** Apps liberados no Eteria CBS. Os slugs são os da Composio; os logos ficam em public/apps. */
-export const CATALOGO: { slug: string; nome: string }[] = [
-  { slug: "gmail", nome: "Gmail" },
-  { slug: "googlecalendar", nome: "Google Agenda" },
-  { slug: "googledrive", nome: "Google Drive" },
-  { slug: "googledocs", nome: "Google Docs" },
-  { slug: "googlesheets", nome: "Google Planilhas" },
-  { slug: "googlemeet", nome: "Google Meet" },
-  { slug: "outlook", nome: "Outlook" },
-  { slug: "microsoft_teams", nome: "Microsoft Teams" },
-  { slug: "one_drive", nome: "OneDrive" },
-  { slug: "slack", nome: "Slack" },
-  { slug: "notion", nome: "Notion" },
-  { slug: "hubspot", nome: "HubSpot" },
+export const CATALOGO: { slug: string; nome: string; descricao: string }[] = [
+  { slug: "gmail", nome: "Gmail", descricao: "Enviar pareceres e ler e-mails" },
+  { slug: "googlecalendar", nome: "Google Agenda", descricao: "Marcar reuniões com clientes" },
+  { slug: "googledrive", nome: "Google Drive", descricao: "Salvar relatórios e notas" },
+  { slug: "googledocs", nome: "Google Docs", descricao: "Gerar o parecer em documento" },
+  { slug: "googlesheets", nome: "Google Planilhas", descricao: "Montar planilhas de impacto" },
+  { slug: "googlemeet", nome: "Google Meet", descricao: "Criar links de reunião" },
+  { slug: "outlook", nome: "Outlook", descricao: "E-mail e agenda da Microsoft" },
+  { slug: "microsoft_teams", nome: "Microsoft Teams", descricao: "Avisar a equipe no Teams" },
+  { slug: "one_drive", nome: "OneDrive", descricao: "Arquivos na nuvem Microsoft" },
+  { slug: "slack", nome: "Slack", descricao: "Avisar a equipe no Slack" },
+  { slug: "notion", nome: "Notion", descricao: "Registrar decisões no Notion" },
+  { slug: "hubspot", nome: "HubSpot", descricao: "Atualizar clientes no CRM" },
 ];
 
-export type Conector = { slug: string; nome: string; conectado: boolean; ativo: boolean };
+export type Conector = { slug: string; nome: string; descricao: string; conectado: boolean; ativo: boolean };
 
 export const nomeApp = (slug: string) =>
   CATALOGO.find((c) => c.slug === slug)?.nome ??

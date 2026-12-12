@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ArrowUp, CheckCircle2, FileUp, LogOut, MessageSquarePlus, Plug, Plus } from "lucide-react";
+import { AlertCircle, ArrowUp, CheckCircle2, FileUp, LogOut, MessageSquarePlus, Plug, Plus } from "lucide-react";
 import { api, brl, enviarMensagem, getSupabase, type Simulacao } from "@/lib/api";
 import {
   carregarConectores,
@@ -29,6 +29,7 @@ type Mensagem = {
   conectar: string[];
   simulacao?: Simulacao;
   pendente?: boolean;
+  erro?: boolean;
 };
 type SimulacaoResumo = {
   id: string;
@@ -136,7 +137,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
       if (!app) return;
       aguardandoApp.current = null;
       if (data?.status && data.status !== "success") {
-        setMensagens((l) => [...l, sistema(`O login no ${nomeApp(app)} não foi concluído (${data.status}).`)]);
+        setMensagens((l) => [...l, sistema(`O login no ${nomeApp(app)} não foi concluído (${data.status}).`, true)]);
         return;
       }
       setMensagens((l) => [...l, sistema(`${nomeApp(app)} conectado.`)]);
@@ -165,7 +166,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
     } catch (e) {
       aba?.close();
       setAppModal(null);
-      setMensagens((l) => [...l, sistema((e as Error).message)]);
+      setMensagens((l) => [...l, sistema((e as Error).message, true)]);
     }
   }
 
@@ -406,8 +407,8 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   );
 }
 
-function sistema(texto: string): Mensagem {
-  return { id: novoId(), papel: "sistema", texto, ferramentas: [], conectar: [] };
+function sistema(texto: string, erro = false): Mensagem {
+  return { id: novoId(), papel: "sistema", texto, ferramentas: [], conectar: [], erro };
 }
 
 function ItemMenu({ icone: Icone, rotulo, onClick }: { icone: typeof Plug; rotulo: string; onClick: () => void }) {
@@ -431,8 +432,8 @@ function MensagemView({ m, aoConectar }: { m: Mensagem; aoConectar: (toolkit: st
     return m.simulacao ? (
       <TaxComparisonCard simulacao={m.simulacao} />
     ) : (
-      <p className="flex items-center justify-center gap-1.5 text-xs text-muted-grey">
-        <CheckCircle2 size={12} /> {m.texto}
+      <p className={`flex items-center justify-center gap-1.5 text-xs ${m.erro ? "text-signal-orange" : "text-muted-grey"}`}>
+        {m.erro ? <AlertCircle size={12} /> : <CheckCircle2 size={12} />} {m.texto}
       </p>
     );
 
