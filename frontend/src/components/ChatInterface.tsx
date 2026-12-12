@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AlertCircle, ArrowUp, CheckCircle2, FileUp, LogOut, MessageSquarePlus, Plug, Plus } from "lucide-react";
+import { AlertCircle, ArrowUp, CheckCircle2, FileUp, LogOut, MessageSquarePlus, PanelLeftOpen, Plug, Plus } from "lucide-react";
 import { api, brl, enviarMensagem, getSupabase, type Simulacao } from "@/lib/api";
 import {
   carregarConectores,
@@ -14,6 +14,7 @@ import {
   type Conector,
 } from "@/lib/conectores";
 import { AGENTE, AvatarAgente } from "./AvatarAgente";
+import { BarraConversas, type ConversaResumo, type Memoria } from "./BarraConversas";
 import { ComposioAuthModal, type Acesso } from "./ComposioAuthModal";
 import { FileUploader } from "./FileUploader";
 import { Logo } from "./Logo";
@@ -57,6 +58,10 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   const [simulacaoFoco, setSimulacaoFoco] = useState<string | null>(null);
   const [historico, setHistorico] = useState<SimulacaoResumo[]>([]);
   const [appModal, setAppModal] = useState<string | null>(null);
+  const [conversas, setConversas] = useState<ConversaResumo[]>([]);
+  const [memorias, setMemorias] = useState<Memoria[]>([]);
+  // Lista lateral aberta por padrão no computador e fechada no celular.
+  const [barraAberta, setBarraAberta] = useState(() => typeof window !== "undefined" && window.innerWidth >= 1024);
   const aguardandoApp = useRef<string | null>(null);
   const ocupadoRef = useRef(false);
   const rolagem = useRef<HTMLElement>(null);
@@ -70,6 +75,12 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
     api<SimulacaoResumo[]>("/api/simulacoes").then(setHistorico).catch(() => {});
   }, []);
   useEffect(carregarHistorico, [carregarHistorico]);
+
+  const carregarListas = useCallback(() => {
+    api<ConversaResumo[]>("/api/conversas").then(setConversas).catch(() => {});
+    api<Memoria[]>("/api/memorias").then(setMemorias).catch(() => {});
+  }, []);
+  useEffect(carregarListas, [carregarListas]);
 
   const atualizarConectores = useCallback(async () => {
     setCarregandoConectores(true);
@@ -115,7 +126,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
         { id: novoId(), papel: "assistente", texto: "", ferramentas: [], conectar: [], pendente: true },
       ]);
       try {
-        await enviarMensagem({ conversa_id: conversaId, mensagem: conteudo, simulacao_id: simulacaoId }, (ev) => {
+        await enviarMensagem({ conversa_id: conversaId, mensagem: conteudo, simulacao_id: simulacaoId, oculta: !mostrar }, (ev) => {
           if (ev.tipo === "token") atualizarUltima((m) => ({ ...m, texto: m.texto + ev.texto }));
           if (ev.tipo === "ferramenta")
             atualizarUltima((m) => ({ ...m, ferramentas: [...m.ferramentas, { nome: ev.nome, rotulo: ev.rotulo }] }));
@@ -130,9 +141,11 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
         atualizarUltima((m) => ({ ...m, pendente: false }));
         ocupadoRef.current = false;
         setOcupado(false);
+        // Título novo na lista lateral e fatos que o Dimy tenha guardado na memória.
+        carregarListas();
       }
     },
-    [conversaId, simulacaoFoco],
+    [conversaId, simulacaoFoco, carregarListas],
   );
 
   // Depois do login, a Composio manda a outra aba para /conectado, que avisa esta aba.
@@ -203,7 +216,55 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
     else enviar(s);
   }
 
+  async function abrirConversa(id: string) {
+    if (ocupadoRef.current || id === conversaId) return;
+    if (window.innerWidth < 1024) setBarraAberta(false);
+    try {
+      const salvas = await api<{ papel: Mensagem["papel"]; texto: string; extras: Record<string, unknown> }[]>(
+        `/api/conversas/${id}`,
+      );
+      const lista: Mensagem[] = [];
+      for (const m of salvas) {
+        if (m.papel === "usuario" && m.extras?.oculta) continue;
+        if (m.papel === "sistema" && m.extras?.simulacao_id) {
+          try {
+            const simulacao = await api<Simulacao>(`/api/simulacoes/${m.extras.simulacao_id}`);
+            lista.push({ id: novoId(), papel: "sistema", texto: "", ferramentas: [], conectar: [], simulacao });
+          } catch {}
+          continue;
+        }
+        lista.push({
+          id: novoId(),
+          papel: m.papel,
+          texto: m.texto,
+          ferramentas: (m.extras?.ferramentas as Ferramenta[]) ?? [],
+          conectar: (m.extras?.conectar as string[]) ?? [],
+        });
+      }
+      grudadoNoFim.current = true;
+      setConversaId(id);
+      setMensagens(lista);
+      setSugestoes([]);
+      setSimulacaoFoco(null);
+      setMostrarUpload(false);
+    } catch (e) {
+      setMensagens((l) => [...l, sistema((e as Error).message, true)]);
+    }
+  }
+
+  async function apagarConversa(id: string) {
+    setConversas((l) => l.filter((c) => c.id !== id));
+    await api(`/api/conversas/${id}`, { method: "DELETE" }).catch(() => {});
+    if (id === conversaId) novaConversa();
+  }
+
+  async function esquecer(id: string) {
+    setMemorias((l) => l.filter((m) => m.id !== id));
+    await api(`/api/memorias/${id}`, { method: "DELETE" }).catch(() => {});
+  }
+
   function novaConversa() {
+    if (window.innerWidth < 1024) setBarraAberta(false);
     setConversaId(novoId());
     setMensagens([]);
     setSugestoes(SUGESTOES_INICIAIS);
@@ -221,10 +282,40 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   const iniciais = (email ?? "?").slice(0, 2).toUpperCase();
 
   return (
-    <div className="flex h-dvh flex-col">
+    <div className="flex h-dvh">
+      {barraAberta && (
+        <>
+          {/* No celular a lista abre por cima da conversa */}
+          <div className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={() => setBarraAberta(false)} aria-hidden />
+          <div className="fixed inset-y-0 left-0 z-40 lg:static lg:z-auto">
+            <BarraConversas
+              conversas={conversas}
+              atual={conversaId}
+              memorias={memorias}
+              aoNova={novaConversa}
+              aoAbrir={abrirConversa}
+              aoApagar={apagarConversa}
+              aoEsquecer={esquecer}
+              aoFechar={() => setBarraAberta(false)}
+            />
+          </div>
+        </>
+      )}
+    <div className="flex min-w-0 flex-1 flex-col">
       {/* Topo */}
       <header className="flex items-center justify-between border-b border-border-dark px-4 py-3 sm:px-6">
-        <Logo tamanho={24} />
+        <div className="flex items-center gap-3">
+          {!barraAberta && (
+            <button
+              onClick={() => setBarraAberta(true)}
+              aria-label="Abrir a lista de conversas"
+              className="rounded-md p-2 text-muted-grey hover:bg-surface hover:text-pure-white"
+            >
+              <PanelLeftOpen size={18} />
+            </button>
+          )}
+          <Logo tamanho={24} />
+        </div>
         <div className="relative">
           <button
             onClick={() => setMenuConta((v) => !v)}
@@ -416,6 +507,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
       </div>
 
       <ComposioAuthModal toolkit={appModal} aoFechar={() => setAppModal(null)} aoConfirmar={confirmarAcesso} />
+    </div>
     </div>
   );
 }

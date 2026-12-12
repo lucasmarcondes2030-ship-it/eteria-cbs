@@ -3,7 +3,10 @@
 O backend usa a chave de serviço e filtra sempre pelo tenant do usuário autenticado.
 As políticas de RLS do banco continuam protegendo qualquer acesso direto do navegador.
 """
+import re
+import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from fastapi import Depends, Header, HTTPException
 from supabase import AsyncClient, acreate_client
@@ -124,7 +127,9 @@ async def cadastrar_lead(dados) -> str:
     return user_id
 
 
-async def salvar_simulacao(tenant_id: str, nome_arquivo: str, ocr: dict, receita: dict, split: dict) -> str:
+async def salvar_simulacao(
+    tenant_id: str, nome_arquivo: str, ocr: dict, receita: dict, split: dict, arquivo_path: str | None = None
+) -> str:
     db = await cliente_servico()
     linha = await db.table("simulacoes_fiscais").insert(
         {
@@ -133,6 +138,8 @@ async def salvar_simulacao(tenant_id: str, nome_arquivo: str, ocr: dict, receita
             "dados_extraidos_ocr": ocr,
             "resultado_receita_rtc": receita,
             "impacto_split_payment": split,
+            # Só aceita arquivo da pasta do próprio escritório no bucket.
+            "arquivo_path": arquivo_path if arquivo_path and arquivo_path.startswith(f"{tenant_id}/") else None,
         }
     ).execute()
     return linha.data[0]["id"]
@@ -170,3 +177,113 @@ async def listar_simulacoes(tenant_id: str, limite: int = 20) -> list[dict]:
         .execute()
     )
     return resposta.data or []
+
+
+# Arquivos das notas (Storage) ------------------------------------------------------------
+
+BUCKET_NOTAS = "notas-fiscais"
+
+
+async def guardar_nota(tenant_id: str, nome_arquivo: str, conteudo: bytes, content_type: str) -> str:
+    """Guarda o arquivo original da nota na pasta do escritório e devolve o caminho."""
+    db = await cliente_servico()
+    nome = re.sub(r"[^A-Za-z0-9._-]", "_", nome_arquivo or "nota")[-80:]
+    caminho = f"{tenant_id}/{uuid.uuid4().hex}-{nome}"
+    await db.storage.from_(BUCKET_NOTAS).upload(caminho, conteudo, {"content-type": content_type})
+    return caminho
+
+
+async def link_da_nota(tenant_id: str, simulacao_id: str) -> str | None:
+    """Link temporário (10 minutos) para baixar o arquivo original de uma simulação."""
+    sim = await buscar_simulacao(tenant_id, simulacao_id)
+    if not sim or not sim.get("arquivo_path"):
+        return None
+    db = await cliente_servico()
+    resposta = await db.storage.from_(BUCKET_NOTAS).create_signed_url(sim["arquivo_path"], 600)
+    return resposta.get("signedURL") or resposta.get("signedUrl")
+
+
+# Conversas -------------------------------------------------------------------------------
+
+
+async def carregar_conversa(conversa_id: str) -> dict | None:
+    db = await cliente_servico()
+    resposta = await db.table("conversas").select("*").eq("id", conversa_id).limit(1).execute()
+    return resposta.data[0] if resposta.data else None
+
+
+async def salvar_conversa(
+    conversa_id: str, usuario: Usuario, historico: list[dict], mensagens: list[dict], titulo: str | None
+) -> None:
+    """Grava o histórico do modelo e acrescenta as mensagens novas da tela."""
+    db = await cliente_servico()
+    dados = {
+        "id": conversa_id,
+        "tenant_id": usuario.tenant_id,
+        "user_id": usuario.id,
+        "historico": historico,
+        "atualizada_em": datetime.now(timezone.utc).isoformat(),
+    }
+    if titulo:
+        dados["titulo"] = titulo
+    await db.table("conversas").upsert(dados, on_conflict="id").execute()
+    if mensagens:
+        await db.table("mensagens_conversa").insert(
+            [{"conversa_id": conversa_id, **m} for m in mensagens]
+        ).execute()
+
+
+async def listar_conversas(user_id: str, limite: int = 50) -> list[dict]:
+    db = await cliente_servico()
+    resposta = await (
+        db.table("conversas")
+        .select("id, titulo, atualizada_em")
+        .eq("user_id", user_id)
+        .order("atualizada_em", desc=True)
+        .limit(limite)
+        .execute()
+    )
+    return resposta.data or []
+
+
+async def mensagens_da_conversa(user_id: str, conversa_id: str) -> list[dict] | None:
+    conversa = await carregar_conversa(conversa_id)
+    if not conversa or conversa["user_id"] != user_id:
+        return None
+    db = await cliente_servico()
+    resposta = await (
+        db.table("mensagens_conversa")
+        .select("papel, texto, extras, created_at")
+        .eq("conversa_id", conversa_id)
+        .order("id")
+        .execute()
+    )
+    return resposta.data or []
+
+
+async def apagar_conversa(user_id: str, conversa_id: str) -> None:
+    db = await cliente_servico()
+    await db.table("conversas").delete().eq("id", conversa_id).eq("user_id", user_id).execute()
+
+
+# Memória ---------------------------------------------------------------------------------
+
+
+async def listar_memorias(user_id: str) -> list[dict]:
+    db = await cliente_servico()
+    resposta = await (
+        db.table("memorias_usuario").select("id, conteudo, created_at").eq("user_id", user_id).order("created_at").execute()
+    )
+    return resposta.data or []
+
+
+async def salvar_memoria(usuario: Usuario, conteudo: str) -> None:
+    db = await cliente_servico()
+    await db.table("memorias_usuario").insert(
+        {"user_id": usuario.id, "tenant_id": usuario.tenant_id, "conteudo": conteudo.strip()[:500]}
+    ).execute()
+
+
+async def apagar_memoria(user_id: str, memoria_id: str) -> None:
+    db = await cliente_servico()
+    await db.table("memorias_usuario").delete().eq("id", memoria_id).eq("user_id", user_id).execute()

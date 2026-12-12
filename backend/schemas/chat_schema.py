@@ -9,6 +9,8 @@ class ChatRequest(BaseModel):
     conversa_id: str = Field(min_length=8, max_length=64)
     mensagem: str = Field(min_length=1, max_length=4000)
     simulacao_id: Optional[str] = None
+    # Mensagem automática (por exemplo, depois de uma simulação): não aparece como fala do usuário.
+    oculta: bool = False
 
 
 class AcessoRequest(BaseModel):

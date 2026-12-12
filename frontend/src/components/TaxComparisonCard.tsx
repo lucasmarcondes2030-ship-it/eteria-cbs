@@ -1,7 +1,8 @@
 "use client";
 
-import { AlertTriangle, ArrowRight } from "lucide-react";
-import { brl, type Simulacao } from "@/lib/api";
+import { useState } from "react";
+import { AlertTriangle, ArrowRight, Download } from "lucide-react";
+import { api, brl, type Simulacao } from "@/lib/api";
 
 function Linha({ rotulo, valor, destaque }: { rotulo: string; valor: string; destaque?: string }) {
   return (
@@ -17,6 +18,17 @@ export function TaxComparisonCard({ simulacao }: { simulacao: Simulacao }) {
   const { nota, tributos_atuais: atual, tributos_reforma: rtc, split_payment: split } = simulacao;
   const totalReforma = rtc.cbs + rtc.ibs + rtc.imposto_seletivo;
   const pctCaixa = Math.min(100, Math.max(0, 100 - split.percentual_impacto_caixa));
+  const [avisoArquivo, setAvisoArquivo] = useState<string | null>(null);
+
+  async function baixarOriginal() {
+    setAvisoArquivo(null);
+    try {
+      const { url } = await api<{ url: string }>(`/api/simulacoes/${simulacao.simulacao_id}/arquivo`);
+      window.open(url, "_blank", "noopener");
+    } catch (e) {
+      setAvisoArquivo((e as Error).message);
+    }
+  }
 
   return (
     <div className="overflow-hidden rounded-lg border border-border-dark bg-surface">
@@ -27,6 +39,14 @@ export function TaxComparisonCard({ simulacao }: { simulacao: Simulacao }) {
           </p>
           <p className="font-medium">{nota.emitente.razao_social ?? "Emitente não identificado"}</p>
         </div>
+        <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={baixarOriginal}
+          className="inline-flex items-center gap-1 rounded-sm border border-border-dark px-2 py-0.5 text-xs text-muted-grey hover:border-muted-grey hover:text-pure-white"
+        >
+          <Download size={12} /> Nota original
+        </button>
         <span
           className={`rounded-sm px-2 py-0.5 text-xs font-medium ${
             rtc.simulado ? "bg-electric-purple/15 text-electric-purple" : "bg-success/15 text-success"
@@ -34,8 +54,10 @@ export function TaxComparisonCard({ simulacao }: { simulacao: Simulacao }) {
         >
           {rtc.simulado ? "Cálculo simulado" : "Calculado"} · calculadora Receita Federal
         </span>
+        </div>
       </div>
 
+      {avisoArquivo && <p className="border-b border-border-dark px-5 py-2 text-xs text-signal-orange">{avisoArquivo}</p>}
       <div className="grid gap-px bg-border-dark sm:grid-cols-2">
         <div className="bg-surface px-5 py-4">
           <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-grey">Modelo atual</p>

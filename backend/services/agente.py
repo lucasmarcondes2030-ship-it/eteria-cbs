@@ -1,5 +1,6 @@
 """Orquestrador do chat Eteria CBS: Gemini com ferramentas locais e da Composio."""
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import date
@@ -12,6 +13,7 @@ from backend.services import acervo_leis, composio_tools, gemini, opencnpj, rag_
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 
+log = logging.getLogger(__name__)
 MAX_RODADAS = 10
 CONVERSA_EXPIRA_SEGUNDOS = 6 * 60 * 60
 
@@ -106,6 +108,14 @@ FERRAMENTAS_LOCAIS = [
         ["tipo"],
     ),
     _ferramenta(
+        "lembrar",
+        "Guarda um fato duradouro sobre o contador ou os clientes dele para usar nas próximas conversas "
+        "(por exemplo: regime tributário, CNPJs dos clientes, ramo de atuação, preferências de resposta). "
+        "Use quando ele pedir para lembrar ou disser algo que valha para conversas futuras. Não guarde senhas.",
+        {"fato": {"type": "string", "description": "O fato em uma frase curta"}},
+        ["fato"],
+    ),
+    _ferramenta(
         "salvar_parecer",
         "Salva o parecer executivo em Markdown junto da simulação, para consulta e envio.",
         {"simulacao_id": {"type": "string"}, "parecer": {"type": "string"}},
@@ -121,6 +131,7 @@ ROTULOS = {
     "salvar_parecer": "Salvando o parecer",
     "consultar_cnpj": "Consultando o CNPJ na Receita",
     "consultar_lei": "Lendo a legislação",
+    "lembrar": "Guardando na memória",
     "COMPOSIO_SEARCH_TOOLS": "Procurando a ação no app",
     "COMPOSIO_MULTI_EXECUTE_TOOL": "Executando no app",
     "COMPOSIO_MANAGE_CONNECTIONS": "Verificando a conexão do app",
@@ -129,9 +140,12 @@ ROTULOS = {
 
 @dataclass
 class Conversa:
+    id: str
     user_id: str
     tenant_id: str
     historico: list[types.Content] = field(default_factory=list)
+    # Já tem título no banco; evita trocar o título a cada mensagem.
+    titulada: bool = False
     conexoes: composio_tools.ConexoesConversa | None = None
     atualizada_em: float = field(default_factory=time.time)
 
@@ -168,15 +182,30 @@ def _limpar_expiradas() -> None:
         del _conversas[chave]
 
 
-def obter_conversa(conversa_id: str, usuario: supabase_db.Usuario) -> Conversa:
+async def obter_conversa(conversa_id: str, usuario: supabase_db.Usuario) -> Conversa:
+    """Conversa em memória ou, depois de um reinício do servidor, recarregada do banco."""
     _limpar_expiradas()
     conversa = _conversas.get(conversa_id)
     if conversa is None:
-        conversa = _conversas[conversa_id] = Conversa(user_id=usuario.id, tenant_id=usuario.tenant_id)
+        try:
+            salva = await supabase_db.carregar_conversa(conversa_id)
+        except Exception:
+            log.exception("Não foi possível carregar a conversa %s do banco", conversa_id)
+            salva = None
+        if salva and salva["user_id"] != usuario.id:
+            raise PermissionError("Esta conversa pertence a outro usuário.")
+        historico = [types.Content.model_validate(c) for c in (salva or {}).get("historico", [])]
+        conversa = _conversas[conversa_id] = Conversa(
+            id=conversa_id, user_id=usuario.id, tenant_id=usuario.tenant_id, historico=historico, titulada=bool(salva)
+        )
     elif conversa.user_id != usuario.id:
         raise PermissionError("Esta conversa pertence a outro usuário.")
     conversa.atualizada_em = time.time()
     return conversa
+
+
+def esquecer_conversa(conversa_id: str) -> None:
+    _conversas.pop(conversa_id, None)
 
 
 async def garantir_conexoes(conversa: Conversa) -> composio_tools.ConexoesConversa:
@@ -251,16 +280,53 @@ async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: Rec
         except acervo_leis.NormaNaoEncontrada as erro:
             return json.dumps({"aviso": str(erro)}, ensure_ascii=False)
         return json.dumps(resultado, ensure_ascii=False)
+    if nome == "lembrar":
+        dono = supabase_db.Usuario(id=conversa.user_id, email=None, tenant_id=conversa.tenant_id, nome_escritorio=None)
+        await supabase_db.salvar_memoria(dono, args["fato"])
+        return json.dumps({"status": "guardado"})
     if nome == "salvar_parecer":
         await supabase_db.salvar_relatorio(conversa.tenant_id, args["simulacao_id"], args["parecer"])
         return json.dumps({"status": "salvo"})
     raise ValueError(f"Ferramenta desconhecida: {nome}")
 
 
+async def _gravar(conversa: Conversa, mensagem: str, simulacao_id: str | None, oculta: bool, tela: dict) -> None:
+    """Grava o histórico do modelo e as mensagens da tela. Falha aqui não interrompe o chat."""
+    mensagens = []
+    if simulacao_id and oculta:
+        # Mensagem automática depois de uma simulação: o cartão aparece no lugar do pedido.
+        mensagens.append({"papel": "sistema", "texto": "", "extras": {"simulacao_id": simulacao_id}})
+    mensagens.append({"papel": "usuario", "texto": mensagem, "extras": {"oculta": oculta}})
+    mensagens.append(
+        {
+            "papel": "assistente",
+            "texto": tela["texto"],
+            "extras": {"ferramentas": tela["ferramentas"], "conectar": tela["conectar"]},
+        }
+    )
+    titulo = None
+    if not conversa.titulada:
+        titulo = "Simulação de nota fiscal" if oculta and simulacao_id else " ".join(mensagem.split())[:60]
+    dono = supabase_db.Usuario(id=conversa.user_id, email=None, tenant_id=conversa.tenant_id, nome_escritorio=None)
+    try:
+        await supabase_db.salvar_conversa(
+            conversa.id,
+            dono,
+            [c.model_dump(mode="json", exclude_none=True) for c in conversa.historico],
+            mensagens,
+            titulo,
+        )
+        conversa.titulada = True
+    except Exception:
+        log.exception("Falha ao gravar a conversa %s", conversa.id)
+
+
 async def responder(
-    conversa: Conversa, mensagem: str, simulacao_id: str | None, engine: ReceitaEngine
+    conversa: Conversa, mensagem: str, simulacao_id: str | None, engine: ReceitaEngine, oculta: bool = False
 ) -> AsyncIterator[str]:
     settings = get_settings()
+    # O que aparece na tela, para gravar a conversa e mostrar de novo na lista lateral.
+    tela = {"texto": "", "ferramentas": [], "conectar": []}
     try:
         await garantir_conexoes(conversa)
     except Exception as erro:
@@ -268,8 +334,17 @@ async def responder(
 
     ferramentas = FERRAMENTAS_LOCAIS + (conversa.conexoes.ferramentas if conversa.conexoes else [])
     por_nome = {f["name"]: f for f in ferramentas}
+    try:
+        memorias = await supabase_db.listar_memorias(conversa.user_id)
+    except Exception:
+        memorias = []
+    instrucoes = INSTRUCOES
+    if memorias:
+        instrucoes += "\nO que você já sabe sobre este contador (memória de conversas anteriores):\n" + "\n".join(
+            f"- {m['conteudo']}" for m in memorias
+        )
     config = types.GenerateContentConfig(
-        system_instruction=INSTRUCOES,
+        system_instruction=instrucoes,
         tools=_declaracoes(ferramentas),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
     )
@@ -293,13 +368,18 @@ async def responder(
                     partes.append(parte)
                     if parte.text and not parte.thought:
                         texto += parte.text
+                        tela["texto"] += parte.text
                         yield _evento("token", {"texto": parte.text})
         except Exception as erro:
-            yield _evento("aviso", {"mensagem": f"O assistente está indisponível agora ({erro.__class__.__name__})."})
+            aviso = f"O assistente está indisponível agora ({erro.__class__.__name__})."
+            tela["texto"] += f"\n\n> {aviso}\n\n"
+            yield _evento("aviso", {"mensagem": aviso})
             break
 
         if not partes:
-            yield _evento("aviso", {"mensagem": "Não consegui responder a isso. Tente reformular a pergunta."})
+            aviso = "Não consegui responder a isso. Tente reformular a pergunta."
+            tela["texto"] += f"\n\n> {aviso}\n\n"
+            yield _evento("aviso", {"mensagem": aviso})
             break
         conversa.historico.append(types.Content(role="model", parts=partes))
         texto_final += texto
@@ -312,6 +392,7 @@ async def responder(
         for chamada in chamadas:
             nome = chamada.name or ""
             args = dict(chamada.args or {})
+            tela["ferramentas"].append({"nome": nome, "rotulo": ROTULOS.get(nome, nome)})
             yield _evento("ferramenta", {"nome": nome, "rotulo": ROTULOS.get(nome, nome)})
             try:
                 if not _entrada_valida(args, por_nome.get(nome)):
@@ -319,6 +400,7 @@ async def responder(
                 if conversa.conexoes and nome in conversa.conexoes.nomes:
                     saida, apps = await composio_tools.executar(conversa.conexoes, nome, args)
                     for app in apps:
+                        tela["conectar"].append(app)
                         yield _evento("conectar", {"toolkit": app})
                 else:
                     saida = await _executar_local(conversa, nome, args, engine)
@@ -332,8 +414,11 @@ async def responder(
         conversa.historico.append(types.Content(role="tool", parts=respostas))
     else:
         aviso = "\n\nParei aqui porque a tarefa exigiu etapas demais. Pode me dizer como continuar?"
+        tela["texto"] += aviso
         yield _evento("token", {"texto": aviso})
         texto_final += aviso
+
+    await _gravar(conversa, mensagem, simulacao_id, oculta, tela)
 
     yield _evento("sugestoes", {"itens": await gemini.sugerir_perguntas(mensagem, texto_final)})
     yield _evento("fim", {})

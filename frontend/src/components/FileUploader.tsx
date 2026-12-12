@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { FileText, Loader2, UploadCloud, X } from "lucide-react";
 import { api, brl, type Nota, type Simulacao } from "@/lib/api";
 
-type Extracao = { nome_arquivo: string; nota: Nota };
+type Extracao = { nome_arquivo: string; nota: Nota; arquivo_path?: string | null };
 
 const ANOS = [2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033];
 
@@ -48,6 +48,7 @@ export function FileUploader({
         body: JSON.stringify({
           nota: extracao.nota,
           nome_arquivo: extracao.nome_arquivo,
+          arquivo_path: extracao.arquivo_path ?? null,
           ano_fato_gerador: ano,
           credito_presumido: Number(credito.replace(",", ".")) || 0,
         }),

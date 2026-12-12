@@ -54,7 +54,7 @@ export type EventoChat =
 
 /** Envia uma mensagem ao chat e entrega os eventos do stream SSE conforme chegam. */
 export async function enviarMensagem(
-  corpo: { conversa_id: string; mensagem: string; simulacao_id?: string | null },
+  corpo: { conversa_id: string; mensagem: string; simulacao_id?: string | null; oculta?: boolean },
   aoReceber: (evento: EventoChat) => void,
 ): Promise<void> {
   const res = await fetch("/api/chat", {

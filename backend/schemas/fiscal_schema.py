@@ -73,6 +73,8 @@ class SimulacaoRequest(BaseModel):
     ano_fato_gerador: int = Field(2027, ge=2026, le=2033)
     credito_presumido: float = Field(0.0, ge=0)
     classificacoes: list[ClassificacaoItem] = []
+    # Caminho do arquivo original no bucket, devolvido por /api/ocr-nota.
+    arquivo_path: Optional[str] = None
 
 
 class TributosCalculados(BaseModel):

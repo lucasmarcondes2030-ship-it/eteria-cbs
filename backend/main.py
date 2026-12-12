@@ -110,13 +110,21 @@ async def cadastrar_escritorio(dados: EscritorioRequest, usuario: Usuario = Depe
 
 
 @app.post("/api/ocr-nota")
-async def ocr_nota(arquivo: UploadFile = File(...), _: Usuario = Depends(usuario_com_escritorio)):
+async def ocr_nota(arquivo: UploadFile = File(...), usuario: Usuario = Depends(usuario_com_escritorio)):
     conteudo = await arquivo.read()
     try:
         nota = await gemini.extrair_nota(conteudo, arquivo.content_type or "")
     except gemini.ErroLeitura as erro:
         raise HTTPException(422, str(erro)) from erro
-    return {"nome_arquivo": arquivo.filename, "nota": nota.model_dump()}
+    # O original fica no bucket do escritório; falha no Storage não impede a simulação.
+    try:
+        arquivo_path = await supabase_db.guardar_nota(
+            usuario.tenant_id, arquivo.filename or "nota", conteudo, arquivo.content_type or "application/pdf"
+        )
+    except Exception:
+        log.exception("Falha ao guardar o arquivo da nota")
+        arquivo_path = None
+    return {"nome_arquivo": arquivo.filename, "nota": nota.model_dump(), "arquivo_path": arquivo_path}
 
 
 @app.post("/api/simular-reforma", response_model=SimulacaoResponse)
@@ -150,6 +158,7 @@ async def simular_reforma(
         dados.nota.model_dump(),
         {**reforma.model_dump(), "ano_fato_gerador": dados.ano_fato_gerador, "tributos_atuais": atuais},
         split.model_dump(),
+        dados.arquivo_path,
     )
     return SimulacaoResponse(
         simulacao_id=simulacao_id, nota=dados.nota, tributos_atuais=atuais, tributos_reforma=reforma, split_payment=split
@@ -161,6 +170,62 @@ async def simulacoes(usuario: Usuario = Depends(usuario_com_escritorio)):
     return await supabase_db.listar_simulacoes(usuario.tenant_id)
 
 
+@app.get("/api/simulacoes/{simulacao_id}")
+async def simulacao(simulacao_id: str, usuario: Usuario = Depends(usuario_com_escritorio)):
+    """Simulação no formato do cartão comparativo, para remontar conversas salvas."""
+    sim = await supabase_db.buscar_simulacao(usuario.tenant_id, simulacao_id)
+    if not sim:
+        raise HTTPException(404, "Simulação não encontrada.")
+    reforma = dict(sim["resultado_receita_rtc"])
+    atuais = reforma.pop("tributos_atuais", {})
+    reforma.pop("ano_fato_gerador", None)
+    return {
+        "simulacao_id": sim["id"],
+        "nota": sim["dados_extraidos_ocr"],
+        "tributos_atuais": atuais,
+        "tributos_reforma": reforma,
+        "split_payment": sim["impacto_split_payment"],
+        "tem_arquivo": bool(sim.get("arquivo_path")),
+    }
+
+
+@app.get("/api/simulacoes/{simulacao_id}/arquivo")
+async def arquivo_simulacao(simulacao_id: str, usuario: Usuario = Depends(usuario_com_escritorio)):
+    url = await supabase_db.link_da_nota(usuario.tenant_id, simulacao_id)
+    if not url:
+        raise HTTPException(404, "O arquivo original desta nota não foi guardado.")
+    return {"url": url}
+
+
+@app.get("/api/conversas")
+async def conversas(usuario: Usuario = Depends(usuario_com_escritorio)):
+    return await supabase_db.listar_conversas(usuario.id)
+
+
+@app.get("/api/conversas/{conversa_id}")
+async def conversa(conversa_id: str, usuario: Usuario = Depends(usuario_com_escritorio)):
+    mensagens = await supabase_db.mensagens_da_conversa(usuario.id, conversa_id)
+    if mensagens is None:
+        raise HTTPException(404, "Conversa não encontrada.")
+    return mensagens
+
+
+@app.delete("/api/conversas/{conversa_id}", status_code=204)
+async def apagar_conversa(conversa_id: str, usuario: Usuario = Depends(usuario_com_escritorio)):
+    await supabase_db.apagar_conversa(usuario.id, conversa_id)
+    agente.esquecer_conversa(conversa_id)
+
+
+@app.get("/api/memorias")
+async def memorias(usuario: Usuario = Depends(usuario_com_escritorio)):
+    return await supabase_db.listar_memorias(usuario.id)
+
+
+@app.delete("/api/memorias/{memoria_id}", status_code=204)
+async def apagar_memoria(memoria_id: str, usuario: Usuario = Depends(usuario_com_escritorio)):
+    await supabase_db.apagar_memoria(usuario.id, memoria_id)
+
+
 @app.post("/api/chat")
 async def chat(
     dados: ChatRequest,
@@ -168,11 +233,11 @@ async def chat(
     eng: ReceitaEngine = Depends(engine),
 ):
     try:
-        conversa = agente.obter_conversa(dados.conversa_id, usuario)
+        conversa = await agente.obter_conversa(dados.conversa_id, usuario)
     except PermissionError as erro:
         raise HTTPException(403, str(erro)) from erro
     return StreamingResponse(
-        agente.responder(conversa, dados.mensagem, dados.simulacao_id, eng),
+        agente.responder(conversa, dados.mensagem, dados.simulacao_id, eng, dados.oculta),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -180,7 +245,7 @@ async def chat(
 
 async def _conexoes(conversa_id: str, usuario: Usuario) -> composio_tools.ConexoesConversa:
     try:
-        conversa = agente.obter_conversa(conversa_id, usuario)
+        conversa = await agente.obter_conversa(conversa_id, usuario)
     except PermissionError as erro:
         raise HTTPException(403, str(erro)) from erro
     try:
