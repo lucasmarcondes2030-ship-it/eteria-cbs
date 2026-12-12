@@ -49,7 +49,7 @@ export type EventoChat =
   | { tipo: "token"; texto: string }
   | { tipo: "ferramenta"; nome: string; rotulo: string }
   | { tipo: "conectar"; toolkit: string }
-  | { tipo: "leitura"; item: import("@/components/Palco").Leitura }
+  | { tipo: "leitura"; item: import("@/components/Artefatos").Leitura }
   | { tipo: "sugestoes"; itens: string[] }
   | { tipo: "aviso"; mensagem: string }
   | { tipo: "fim" };

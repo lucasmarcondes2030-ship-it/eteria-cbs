@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { History, PanelRightClose, PanelRightOpen, SquarePen, Trash2, X } from "lucide-react";
+import { History, SquarePen, Trash2, X } from "lucide-react";
 
 export type ConversaResumo = { id: string; titulo: string; atualizada_em: string };
 
@@ -22,12 +22,10 @@ function Botao({ rotulo, onClick, children }: { rotulo: string; onClick: () => v
   );
 }
 
-/** Coluna fina à direita: mostrar ou esconder o palco, nova conversa e o histórico de conversas. */
+/** Coluna fina à direita: nova conversa e o histórico de conversas. */
 export function Historico({
   conversas,
   atual,
-  palcoVisivel,
-  aoAlternarPalco,
   aoNova,
   aoAbrir,
   aoApagar,
@@ -35,8 +33,6 @@ export function Historico({
 }: {
   conversas: ConversaResumo[];
   atual: string;
-  palcoVisivel: boolean;
-  aoAlternarPalco: () => void;
   aoNova: () => void;
   aoAbrir: (id: string) => void;
   aoApagar: (id: string) => void;
@@ -63,9 +59,6 @@ export function Historico({
   return (
     <>
       <nav className="hidden w-[60px] shrink-0 flex-col items-center gap-2 border-l border-border-dark py-4 lg:flex">
-        <Botao rotulo={palcoVisivel ? "Esconder o palco" : "Mostrar o palco"} onClick={aoAlternarPalco}>
-          {palcoVisivel ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
-        </Botao>
         <Botao rotulo="Nova conversa" onClick={aoNova}>
           <SquarePen size={18} />
         </Botao>

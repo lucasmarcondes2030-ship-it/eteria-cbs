@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AlertCircle, ArrowRight, ArrowUp, CheckCircle2, ChevronDown, History, Menu, Plug, Plus, Sparkles, Eye } from "lucide-react";
+import { AlertCircle, ArrowRight, ArrowUp, CheckCircle2, ChevronDown, History, Menu, Plug, Plus, Sparkles } from "lucide-react";
 import { api, enviarMensagem, getSupabase, type Simulacao } from "@/lib/api";
 import {
   carregarConectores,
@@ -19,16 +19,18 @@ import { ComposioAuthModal, type Acesso } from "./ComposioAuthModal";
 import { FileUploader } from "./FileUploader";
 import { Historico, type ConversaResumo } from "./Historico";
 import { MenuMais } from "./MenuMais";
-import { Palco, type Leitura } from "./Palco";
+import { ArtefatoCompacto, CartaoLeitura, PainelArtefato, type Leitura } from "./Artefatos";
 
 type Ferramenta = { nome: string; rotulo: string };
 type Mensagem = {
   id: string;
-  papel: "usuario" | "assistente" | "sistema";
+  /** "artefato" mostra um cartão inteiro na conversa (a simulação de uma nota, por exemplo). */
+  papel: "usuario" | "assistente" | "sistema" | "artefato";
   texto: string;
   ferramentas: Ferramenta[];
   conectar: string[];
   avisos?: string[];
+  artefatos?: Leitura[];
   pendente?: boolean;
   erro?: boolean;
 };
@@ -46,7 +48,6 @@ const novoId = () => crypto.randomUUID();
 export function ChatInterface({ email, escritorio }: { email: string | null; escritorio: string | null }) {
   const [conversaId, setConversaId] = useState(novoId);
   const [mensagens, setMensagens] = useState<Mensagem[]>([]);
-  const [leituras, setLeituras] = useState<Leitura[]>([]);
   const [sugestoes, setSugestoes] = useState<string[]>([]);
   const [texto, setTexto] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -58,10 +59,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   const [simulacoes, setSimulacoes] = useState<SimulacaoResumo[]>([]);
   const [conversas, setConversas] = useState<ConversaResumo[]>([]);
   const [memorias, setMemorias] = useState<Memoria[]>([]);
-  const [palcoVisivel, setPalcoVisivel] = useState(true);
-  const [palcoAmpliado, setPalcoAmpliado] = useState(false);
-  // No celular a tela mostra a conversa ou o palco, um de cada vez.
-  const [vistaCelular, setVistaCelular] = useState<"conversa" | "palco">("conversa");
+  const [artefatoAberto, setArtefatoAberto] = useState<Leitura | null>(null);
   const [pedidoMenu, setPedidoMenu] = useState(0);
   const [pedidoHistorico, setPedidoHistorico] = useState(0);
   const [appModal, setAppModal] = useState<string | null>(null);
@@ -107,21 +105,33 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
     el.style.height = `${el.scrollHeight}px`;
   }, [texto]);
 
-  const atualizarUltima = (alterar: (m: Mensagem) => Mensagem) =>
-    setMensagens((lista) => [...lista.slice(0, -1), alterar(lista[lista.length - 1])]);
+  // Altera a mensagem pelo id. Mensagens de sistema podem entrar durante a resposta
+  // (o aviso de login de um app, por exemplo) e não podem receber o texto do Dimy.
+  const atualizar = useCallback(
+    (id: string, alterar: (m: Mensagem) => Mensagem) =>
+      setMensagens((lista) => lista.map((m) => (m.id === id ? alterar(m) : m))),
+    [],
+  );
 
-  /** Leva ao palco o que o Dimy leu; simulações chegam só com o id e são buscadas inteiras. */
-  const adicionarLeitura = useCallback(async (bruta: Omit<Leitura, "id">) => {
-    let item: Leitura = { ...bruta, id: novoId() };
-    if (item.tipo === "simulacao" && item.simulacao_id && !item.simulacao) {
-      try {
-        item = { ...item, simulacao: await api<Simulacao>(`/api/simulacoes/${item.simulacao_id}`) };
-      } catch {
-        return;
-      }
+  /** Simulações chegam só com o id e são buscadas inteiras. */
+  const completar = useCallback(async (bruta: Omit<Leitura, "id">): Promise<Leitura | null> => {
+    const item: Leitura = { ...bruta, id: novoId() };
+    if (item.tipo !== "simulacao" || !item.simulacao_id || item.simulacao) return item;
+    try {
+      return { ...item, simulacao: await api<Simulacao>(`/api/simulacoes/${item.simulacao_id}`) };
+    } catch {
+      return null;
     }
-    setLeituras((l) => [...l, item]);
   }, []);
+
+  /** O que o Dimy leu ou montou vira um artefato da própria resposta. */
+  const anexarArtefato = useCallback(
+    async (idMensagem: string, bruta: Omit<Leitura, "id">) => {
+      const item = await completar(bruta);
+      if (item) atualizar(idMensagem, (m) => ({ ...m, artefatos: [...(m.artefatos ?? []), item] }));
+    },
+    [completar, atualizar],
+  );
 
   const enviar = useCallback(
     async (conteudo: string, opcoes: { mostrar?: boolean; simulacaoId?: string | null } = {}) => {
@@ -132,35 +142,37 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
       setOcupado(true);
       setTexto("");
       setSugestoes([]);
+      const id = novoId();
+      const mudar = (alterar: (m: Mensagem) => Mensagem) => atualizar(id, alterar);
       setMensagens((lista) => [
         ...lista,
         ...(mostrar ? [{ id: novoId(), papel: "usuario" as const, texto: conteudo, ferramentas: [], conectar: [] }] : []),
-        { id: novoId(), papel: "assistente", texto: "", ferramentas: [], conectar: [], avisos: [], pendente: true },
+        { id, papel: "assistente", texto: "", ferramentas: [], conectar: [], avisos: [], artefatos: [], pendente: true },
       ]);
       try {
         await enviarMensagem(
           { conversa_id: conversaId, mensagem: conteudo, simulacao_id: simulacaoId, oculta: !mostrar },
           (ev) => {
-            if (ev.tipo === "token") atualizarUltima((m) => ({ ...m, texto: m.texto + ev.texto }));
+            if (ev.tipo === "token") mudar((m) => ({ ...m, texto: m.texto + ev.texto }));
             if (ev.tipo === "ferramenta")
-              atualizarUltima((m) => ({ ...m, ferramentas: [...m.ferramentas, { nome: ev.nome, rotulo: ev.rotulo }] }));
-            if (ev.tipo === "leitura") adicionarLeitura(ev.item);
+              mudar((m) => ({ ...m, ferramentas: [...m.ferramentas, { nome: ev.nome, rotulo: ev.rotulo }] }));
+            if (ev.tipo === "leitura") anexarArtefato(id, ev.item);
             if (ev.tipo === "conectar")
-              atualizarUltima((m) => ({ ...m, conectar: [...new Set([...m.conectar, ev.toolkit])] }));
+              mudar((m) => ({ ...m, conectar: [...new Set([...m.conectar, ev.toolkit])] }));
             if (ev.tipo === "sugestoes") setSugestoes(ev.itens);
-            if (ev.tipo === "aviso") atualizarUltima((m) => ({ ...m, avisos: [...(m.avisos ?? []), ev.mensagem] }));
+            if (ev.tipo === "aviso") mudar((m) => ({ ...m, avisos: [...(m.avisos ?? []), ev.mensagem] }));
           },
         );
       } catch (e) {
-        atualizarUltima((m) => ({ ...m, avisos: [...(m.avisos ?? []), (e as Error).message] }));
+        mudar((m) => ({ ...m, avisos: [...(m.avisos ?? []), (e as Error).message] }));
       } finally {
-        atualizarUltima((m) => ({ ...m, pendente: false }));
+        mudar((m) => ({ ...m, pendente: false }));
         ocupadoRef.current = false;
         setOcupado(false);
         carregarListas();
       }
     },
-    [conversaId, simulacaoFoco, carregarListas, adicionarLeitura],
+    [conversaId, simulacaoFoco, carregarListas, atualizar, anexarArtefato],
   );
 
   // Depois do login, a Composio manda a outra aba para /conectado, que avisa esta aba.
@@ -216,9 +228,10 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   function aoSimular(simulacao: Simulacao) {
     setMostrarUpload(false);
     setSimulacaoFoco(simulacao.simulacao_id);
-    adicionarLeitura({ tipo: "simulacao", titulo: simulacao.nota.emitente.razao_social ?? "Simulação", simulacao });
-    setMensagens((l) => [...l, sistema("Simulação montada no palco ao lado.")]);
-    setPalcoVisivel(true);
+    setMensagens((l) => [
+      ...l,
+      artefato({ tipo: "simulacao", titulo: simulacao.nota.emitente.razao_social ?? "Simulação", simulacao }),
+    ]);
     enviar("Analise esta simulação e me dê o parecer executivo para o cliente, com foco no caixa.", {
       mostrar: false,
       simulacaoId: simulacao.simulacao_id,
@@ -233,11 +246,10 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   function novaConversa() {
     setConversaId(novoId());
     setMensagens([]);
-    setLeituras([]);
     setSugestoes([]);
     setSimulacaoFoco(null);
     setMostrarUpload(false);
-    setVistaCelular("conversa");
+    setArtefatoAberto(null);
   }
 
   async function abrirConversa(id: string) {
@@ -247,15 +259,18 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
         `/api/conversas/${id}`,
       );
       const lista: Mensagem[] = [];
-      const doPalco: Omit<Leitura, "id">[] = [];
       for (const m of salvas) {
         if (m.papel === "usuario" && m.extras?.oculta) continue;
         if (m.papel === "sistema" && m.extras?.simulacao_id) {
-          doPalco.push({ tipo: "simulacao", titulo: "Simulação", simulacao_id: String(m.extras.simulacao_id) });
-          lista.push(sistema("Simulação montada no palco ao lado."));
+          const item = await completar({ tipo: "simulacao", titulo: "Simulação", simulacao_id: String(m.extras.simulacao_id) });
+          if (item) lista.push({ ...artefato(item), artefatos: [item] });
           continue;
         }
-        doPalco.push(...(((m.extras?.leituras as Omit<Leitura, "id">[]) ?? []) as Omit<Leitura, "id">[]));
+        const artefatos: Leitura[] = [];
+        for (const bruta of ((m.extras?.leituras as Omit<Leitura, "id">[]) ?? [])) {
+          const item = await completar(bruta);
+          if (item) artefatos.push(item);
+        }
         lista.push({
           id: novoId(),
           papel: m.papel,
@@ -263,16 +278,16 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
           ferramentas: (m.extras?.ferramentas as Ferramenta[]) ?? [],
           conectar: (m.extras?.conectar as string[]) ?? [],
           avisos: (m.extras?.avisos as string[]) ?? [],
+          artefatos,
         });
       }
       grudadoNoFim.current = true;
       setConversaId(id);
       setMensagens(lista);
-      setLeituras([]);
       setSugestoes([]);
       setSimulacaoFoco(null);
       setMostrarUpload(false);
-      for (const item of doPalco) await adicionarLeitura(item);
+      setArtefatoAberto(null);
     } catch (e) {
       setMensagens((l) => [...l, sistema((e as Error).message, true)]);
     }
@@ -292,7 +307,9 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   function abrirSimulacao(s: SimulacaoResumo) {
     novaConversa();
     setSimulacaoFoco(s.id);
-    adicionarLeitura({ tipo: "simulacao", titulo: s.nome_arquivo, simulacao_id: s.id });
+    completar({ tipo: "simulacao", titulo: s.nome_arquivo, simulacao_id: s.id }).then(
+      (item) => item && setMensagens((l) => [artefato(item), ...l]),
+    );
     enviar(`Retome a simulação do arquivo ${s.nome_arquivo} e resuma o impacto.`, { simulacaoId: s.id });
   }
 
@@ -315,10 +332,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
         escritorio={escritorio}
         simulacoes={simulacoes}
         memorias={memorias}
-        aoSimular={() => {
-          setVistaCelular("conversa");
-          setMostrarUpload(true);
-        }}
+        aoSimular={() => setMostrarUpload(true)}
         aoConectores={abrirConectores}
         aoAbrirSimulacao={abrirSimulacao}
         aoEsquecer={esquecer}
@@ -344,25 +358,14 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
             <p className="truncate text-xs text-muted-grey">Eteria CBS · a Reforma Tributária por conversa</p>
             <p className="truncate text-[15px] font-semibold">{AGENTE.nome} · Especialista em CBS e IBS</p>
           </div>
-          <button
-            onClick={() => setVistaCelular((v) => (v === "conversa" ? "palco" : "conversa"))}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border-dark px-3 py-1.5 text-xs lg:hidden"
-          >
-            <Eye size={14} /> {vistaCelular === "conversa" ? "Palco" : "Conversa"}
-            {leituras.length > 0 && vistaCelular === "conversa" && <span className="h-1.5 w-1.5 rounded-full bg-signal-orange" />}
-          </button>
           <button onClick={() => setPedidoHistorico((n) => n + 1)} aria-label="Conversas anteriores" className="rounded-lg p-2 text-muted-grey hover:bg-surface lg:hidden">
             <History size={20} />
           </button>
         </header>
 
         <div className="flex min-h-0 flex-1">
-          {/* Coluna da conversa */}
-          <section
-            className={`min-w-0 flex-col border-border-dark ${palcoAmpliado ? "hidden" : vistaCelular === "palco" ? "hidden lg:flex" : "flex"} ${
-              palcoVisivel ? "w-full lg:w-[min(560px,44%)] lg:border-r" : "w-full"
-            }`}
-          >
+          {/* A conversa é o centro do app */}
+          <section className="flex w-full min-w-0 flex-col">
             <div
               ref={rolagem}
               onScroll={(e) => {
@@ -371,7 +374,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
               }}
               className="flex-1 overflow-y-auto px-4 py-5 lg:px-5"
             >
-              <div className={`mx-auto w-full space-y-6 ${palcoVisivel ? "" : "max-w-[760px]"}`}>
+              <div className="mx-auto w-full max-w-[760px] space-y-6">
                 {vazio && (
                   <div className="rounded-2xl border border-border-dark bg-gradient-to-b from-electric-purple/10 to-surface/40 p-5">
                     <div className="flex items-center gap-4">
@@ -389,7 +392,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
                       oficial da Receita.
                     </p>
                     <p className="mt-2 text-[14px] leading-6 text-muted-grey">
-                      O que eu ler para responder aparece no palco à direita, inteiro. Peço o seu sim antes de enviar qualquer coisa.
+                      O que eu consultar (leis, CNPJ, cálculos) vira um cartão na própria resposta. Peço o seu sim antes de enviar qualquer coisa.
                     </p>
                     <p className="mt-5 text-[13px] font-medium text-muted-grey">Pedidos comuns</p>
                     <div className="mt-2 space-y-2">
@@ -408,7 +411,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
                   </div>
                 )}
                 {mensagens.map((m) => (
-                  <MensagemView key={m.id} m={m} aoConectar={setAppModal} aoVerPalco={() => setVistaCelular("palco")} />
+                  <MensagemView key={m.id} m={m} aoConectar={setAppModal} aoAbrir={setArtefatoAberto} />
                 ))}
                 {mostrarUpload && <FileUploader aoFechar={() => setMostrarUpload(false)} aoSimular={aoSimular} />}
                 {sugestoes.length > 0 && !ocupado && (
@@ -428,7 +431,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
             </div>
 
             {/* Campo de mensagem */}
-            <div className="px-4 pb-3 lg:px-5">
+            <div className="mx-auto w-full max-w-[800px] px-4 pb-3 lg:px-5">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -516,37 +519,19 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
             </div>
           </section>
 
-          {/* Palco */}
-          {(palcoVisivel || palcoAmpliado) && (
-            <div className={`${vistaCelular === "palco" ? "flex" : "hidden lg:flex"} min-w-0 flex-1`}>
-              <Palco
-                itens={leituras}
-                ampliado={palcoAmpliado}
-                aoAmpliar={() => setPalcoAmpliado((v) => !v)}
-                aoUsarSugestao={() => {
-                  setVistaCelular("conversa");
-                  campo.current?.focus();
-                }}
-              />
-            </div>
-          )}
         </div>
       </div>
 
       <Historico
         conversas={conversas}
         atual={conversaId}
-        palcoVisivel={palcoVisivel}
-        aoAlternarPalco={() => {
-          setPalcoVisivel((v) => !v);
-          setPalcoAmpliado(false);
-        }}
         aoNova={novaConversa}
         aoAbrir={abrirConversa}
         aoApagar={apagarConversa}
         pedidoAbrir={pedidoHistorico}
       />
 
+      <PainelArtefato item={artefatoAberto} aoFechar={() => setArtefatoAberto(null)} />
       <ComposioAuthModal toolkit={appModal} aoFechar={() => setAppModal(null)} aoConfirmar={confirmarAcesso} />
     </div>
   );
@@ -556,14 +541,19 @@ function sistema(texto: string, erro = false): Mensagem {
   return { id: novoId(), papel: "sistema", texto, ferramentas: [], conectar: [], erro };
 }
 
+function artefato(bruta: Omit<Leitura, "id"> | Leitura): Mensagem {
+  const item = { id: novoId(), ...bruta } as Leitura;
+  return { id: novoId(), papel: "artefato", texto: "", ferramentas: [], conectar: [], artefatos: [item] };
+}
+
 function MensagemView({
   m,
   aoConectar,
-  aoVerPalco,
+  aoAbrir,
 }: {
   m: Mensagem;
   aoConectar: (toolkit: string) => void;
-  aoVerPalco: () => void;
+  aoAbrir: (item: Leitura) => void;
 }) {
   if (m.papel === "usuario")
     return (
@@ -575,13 +565,23 @@ function MensagemView({
 
   if (m.papel === "sistema")
     return (
-      <button
-        onClick={aoVerPalco}
-        className={`mx-auto flex items-center gap-1.5 text-xs ${m.erro ? "text-signal-orange" : "text-muted-grey"}`}
-      >
+      <p className={`flex items-center justify-center gap-1.5 text-xs ${m.erro ? "text-signal-orange" : "text-muted-grey"}`}>
         {m.erro ? <AlertCircle size={12} /> : <CheckCircle2 size={12} />} {m.texto}
-      </button>
+      </p>
     );
+
+  if (m.papel === "artefato")
+    return (
+      <div className="space-y-3">
+        {(m.artefatos ?? []).map((item) => (
+          <CartaoLeitura key={item.id} item={item} />
+        ))}
+      </div>
+    );
+
+  // Durante a resposta, só a etapa atual; ao terminar, uma linha discreta com o que foi consultado.
+  const rotulos = [...new Set(m.ferramentas.map((f) => f.rotulo))];
+  const etapa = m.pendente && !m.texto ? m.ferramentas[m.ferramentas.length - 1] : undefined;
 
   return (
     <div className="flex gap-3">
@@ -590,23 +590,11 @@ function MensagemView({
       </div>
       <div className="min-w-0 flex-1">
         <p className="mb-1 text-[13px] font-semibold text-[#d4d4d8]">{AGENTE.nome}</p>
-        {m.ferramentas.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {m.ferramentas.map((f, i) => {
-              const ativa = m.pendente && i === m.ferramentas.length - 1 && !m.texto;
-              return (
-                <span
-                  key={i}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] ${
-                    ativa ? "bg-core-blue/10 text-core-blue" : "bg-raised text-muted-grey"
-                  }`}
-                >
-                  <span className={`h-1.5 w-1.5 rounded-full ${ativa ? "animate-pulse bg-core-blue" : "bg-success"}`} />
-                  {f.rotulo}
-                </span>
-              );
-            })}
-          </div>
+        {etapa && (
+          <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-core-blue/10 px-2.5 py-0.5 text-[12px] text-core-blue">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-core-blue" />
+            {etapa.rotulo}
+          </span>
         )}
         {m.texto ? (
           <div className="markdown text-[15px] leading-7 text-[#e4e4e7]">
@@ -620,6 +608,18 @@ function MensagemView({
               <span>.</span>
             </p>
           )
+        )}
+        {(m.artefatos ?? []).length > 0 && (
+          <div className="mt-3 flex flex-col gap-2">
+            {m.artefatos!.map((item) => (
+              <ArtefatoCompacto key={item.id} item={item} aoAbrir={() => aoAbrir(item)} />
+            ))}
+          </div>
+        )}
+        {!m.pendente && rotulos.length > 0 && (
+          <p className="mt-2 text-[12px] text-muted-grey">
+            Consultou: {rotulos.join(" · ")}
+          </p>
         )}
         {(m.avisos ?? []).map((aviso, i) => (
           <p key={i} className="mt-2 flex items-start gap-1.5 text-[13px] text-signal-orange">
