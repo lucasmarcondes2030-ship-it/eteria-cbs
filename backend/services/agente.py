@@ -1,4 +1,5 @@
 """Orquestrador do chat Eteria CBS: Gemini com ferramentas locais e da Composio."""
+import asyncio
 import json
 import logging
 import time
@@ -6,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import AsyncIterator
 
+from google.genai import errors as genai_errors
 from google.genai import types
 
 from backend.config import get_settings
@@ -290,6 +292,17 @@ async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: Rec
     raise ValueError(f"Ferramenta desconhecida: {nome}")
 
 
+def _mensagem_de_falha(erro: Exception) -> str:
+    """Texto para o usuário; o detalhe técnico fica no log do servidor."""
+    if isinstance(erro, genai_errors.APIError):
+        if erro.code == 429:
+            return "Muita gente usando o Dimy agora. Tente de novo em alguns segundos."
+        if erro.code in (401, 403):
+            return "A chave da IA não foi aceita. Avise o suporte da Eteria."
+        return f"Não consegui responder agora (erro {erro.code}). Tente de novo."
+    return "Não consegui responder agora. Tente de novo."
+
+
 async def _gravar(conversa: Conversa, mensagem: str, simulacao_id: str | None, oculta: bool, tela: dict) -> None:
     """Grava o histórico do modelo e as mensagens da tela. Falha aqui não interrompe o chat."""
     mensagens = []
@@ -301,7 +314,7 @@ async def _gravar(conversa: Conversa, mensagem: str, simulacao_id: str | None, o
         {
             "papel": "assistente",
             "texto": tela["texto"],
-            "extras": {"ferramentas": tela["ferramentas"], "conectar": tela["conectar"]},
+            "extras": {"ferramentas": tela["ferramentas"], "conectar": tela["conectar"], "avisos": tela["avisos"]},
         }
     )
     titulo = None
@@ -326,7 +339,7 @@ async def responder(
 ) -> AsyncIterator[str]:
     settings = get_settings()
     # O que aparece na tela, para gravar a conversa e mostrar de novo na lista lateral.
-    tela = {"texto": "", "ferramentas": [], "conectar": []}
+    tela = {"texto": "", "ferramentas": [], "conectar": [], "avisos": []}
     try:
         await garantir_conexoes(conversa)
     except Exception as erro:
@@ -355,30 +368,46 @@ async def responder(
     for _ in range(MAX_RODADAS):
         partes: list[types.Part] = []
         texto = ""
-        try:
-            fluxo = await gemini.cliente().aio.models.generate_content_stream(
-                model=settings.modelo_chat, contents=conversa.historico, config=config
-            )
-            async for pedaco in fluxo:
-                candidato = pedaco.candidates[0] if pedaco.candidates else None
-                if not candidato or not candidato.content or not candidato.content.parts:
+        falha = None
+        for tentativa in range(2):
+            try:
+                fluxo = await gemini.cliente().aio.models.generate_content_stream(
+                    model=settings.modelo_chat, contents=conversa.historico, config=config
+                )
+                async for pedaco in fluxo:
+                    candidato = pedaco.candidates[0] if pedaco.candidates else None
+                    if not candidato or not candidato.content or not candidato.content.parts:
+                        continue
+                    for parte in candidato.content.parts:
+                        # As partes voltam ao histórico como vieram (inclui as assinaturas de raciocínio).
+                        partes.append(parte)
+                        if parte.text and not parte.thought:
+                            texto += parte.text
+                            tela["texto"] += parte.text
+                            yield _evento("token", {"texto": parte.text})
+                falha = None
+                break
+            except genai_errors.APIError as erro:
+                log.error("Gemini recusou a chamada: %s %s %s", erro.code, erro.status, erro.message)
+                falha = erro
+                # Limite de uso ou instabilidade: tenta mais uma vez, se nada foi mostrado ainda.
+                if tentativa == 0 and not partes and (erro.code == 429 or erro.code >= 500):
+                    await asyncio.sleep(3)
                     continue
-                for parte in candidato.content.parts:
-                    # As partes voltam ao histórico como vieram (inclui as assinaturas de raciocínio).
-                    partes.append(parte)
-                    if parte.text and not parte.thought:
-                        texto += parte.text
-                        tela["texto"] += parte.text
-                        yield _evento("token", {"texto": parte.text})
-        except Exception as erro:
-            aviso = f"O assistente está indisponível agora ({erro.__class__.__name__})."
-            tela["texto"] += f"\n\n> {aviso}\n\n"
+                break
+            except Exception as erro:
+                log.exception("Falha inesperada no chat")
+                falha = erro
+                break
+        if falha is not None:
+            aviso = _mensagem_de_falha(falha)
+            tela["avisos"].append(aviso)
             yield _evento("aviso", {"mensagem": aviso})
             break
 
         if not partes:
             aviso = "Não consegui responder a isso. Tente reformular a pergunta."
-            tela["texto"] += f"\n\n> {aviso}\n\n"
+            tela["avisos"].append(aviso)
             yield _evento("aviso", {"mensagem": aviso})
             break
         conversa.historico.append(types.Content(role="model", parts=partes))
@@ -409,7 +438,10 @@ async def responder(
                 resposta = {"erro": str(erro)}
             except Exception as erro:
                 resposta = {"erro": f"Falha ao executar {nome}: {erro}"}
-            respostas.append(types.Part.from_function_response(name=nome, response=resposta))
+            # A resposta leva o mesmo id da chamada, quando o modelo informa um.
+            respostas.append(
+                types.Part(function_response=types.FunctionResponse(id=chamada.id, name=nome, response=resposta))
+            )
         # Todas as respostas da rodada vão juntas, como o Gemini espera.
         conversa.historico.append(types.Content(role="tool", parts=respostas))
     else:

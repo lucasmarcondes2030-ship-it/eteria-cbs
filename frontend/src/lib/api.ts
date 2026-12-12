@@ -5,7 +5,8 @@ let supabase: SupabaseClient | null = null;
 /** O frontend é estático: as chaves públicas do Supabase vêm do backend em tempo de execução. */
 export async function getSupabase(): Promise<SupabaseClient> {
   if (supabase) return supabase;
-  const res = await fetch("/api/config");
+  const res = await fetch("/api/config").catch(() => null);
+  if (!res?.ok) throw new Error("Não consegui falar com o servidor. Confira a conexão e tente de novo.");
   const cfg = await res.json();
   supabase = createClient(cfg.supabase_url, cfg.supabase_anon_key);
   return supabase;
