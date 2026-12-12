@@ -54,7 +54,7 @@ export default function Home() {
         } else if (evento === "SIGNED_IN" || evento === "SIGNED_OUT") carregar();
       });
       cancelar = () => data.subscription.unsubscribe();
-    });
+    }).catch(() => {}); // sem servidor, carregar() já mostra o erro na tela
     return () => cancelar?.();
   }, [carregar]);
 

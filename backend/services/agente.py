@@ -298,6 +298,45 @@ async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: Rec
     raise ValueError(f"Ferramenta desconhecida: {nome}")
 
 
+def _leitura(nome: str, args: dict, resposta: dict) -> dict | None:
+    """O que o Dimy leu ou montou com a ferramenta, para mostrar no palco ao lado da conversa."""
+    if not isinstance(resposta, dict) or resposta.get("erro") or resposta.get("aviso"):
+        return None
+    if nome == "consultar_lei":
+        detalhe = f"Art. {args['artigo']}" if args.get("artigo") else (f"“{args['termo']}”" if args.get("termo") else "")
+        return {
+            "tipo": "lei",
+            "titulo": resposta.get("titulo") or "Legislação",
+            "subtitulo": detalhe,
+            "texto": (resposta.get("texto") or "")[:6000],
+            "fonte": resposta.get("fonte_oficial"),
+        }
+    if nome == "buscar_legislacao":
+        trechos = resposta.get("resultado") if isinstance(resposta.get("resultado"), list) else []
+        if not trechos:
+            return None
+        return {
+            "tipo": "legislacao",
+            "titulo": "Trechos da legislação da reforma",
+            "subtitulo": args.get("pergunta", ""),
+            "itens": [
+                {"titulo": t.get("titulo"), "referencia": t.get("referencia"), "texto": (t.get("trecho") or "")[:1200]}
+                for t in trechos[:5]
+            ],
+        }
+    if nome == "consultar_cnpj":
+        return {"tipo": "cnpj", "titulo": resposta.get("razao_social") or "Empresa", "subtitulo": resposta.get("cnpj"), "dados": resposta}
+    if nome == "calcular_split_payment":
+        return {"tipo": "calculo", "titulo": "Split Payment", "subtitulo": "Retenção na liquidação", "dados": resposta}
+    if nome == "consultar_classificacao_tributaria":
+        return {"tipo": "dados", "titulo": f"Classificação {args.get('c_class_trib', '')}", "subtitulo": "Base da Receita", "dados": resposta}
+    if nome == "consultar_simulacao" and resposta.get("simulacao_id"):
+        return {"tipo": "simulacao", "titulo": resposta.get("arquivo") or "Simulação", "simulacao_id": resposta["simulacao_id"]}
+    if nome == "salvar_parecer":
+        return {"tipo": "parecer", "titulo": "Parecer executivo", "subtitulo": "Salvo na simulação", "texto": args.get("parecer", "")}
+    return None
+
+
 def _mensagem_de_falha(erro: Exception) -> str:
     """Texto para o usuário; o detalhe técnico fica no log do servidor."""
     if isinstance(erro, genai_errors.APIError):
@@ -330,7 +369,12 @@ async def _gravar(conversa: Conversa, mensagem: str, simulacao_id: str | None, o
         {
             "papel": "assistente",
             "texto": tela["texto"],
-            "extras": {"ferramentas": tela["ferramentas"], "conectar": tela["conectar"], "avisos": tela["avisos"]},
+            "extras": {
+                "ferramentas": tela["ferramentas"],
+                "conectar": tela["conectar"],
+                "avisos": tela["avisos"],
+                "leituras": tela["leituras"],
+            },
         }
     )
     titulo = None
@@ -355,7 +399,7 @@ async def responder(
 ) -> AsyncIterator[str]:
     settings = get_settings()
     # O que aparece na tela, para gravar a conversa e mostrar de novo na lista lateral.
-    tela = {"texto": "", "ferramentas": [], "conectar": [], "avisos": []}
+    tela = {"texto": "", "ferramentas": [], "conectar": [], "avisos": [], "leituras": []}
     try:
         await garantir_conexoes(conversa)
     except Exception as erro:
@@ -450,6 +494,10 @@ async def responder(
                 else:
                     saida = await _executar_local(conversa, nome, args, engine)
                 resposta = _resposta_ferramenta(saida)
+                leitura = _leitura(nome, args, resposta)
+                if leitura:
+                    tela["leituras"].append(leitura)
+                    yield _evento("leitura", leitura)
             except (ErroCalculadora, ValueError, KeyError) as erro:
                 resposta = {"erro": str(erro)}
             except Exception as erro:

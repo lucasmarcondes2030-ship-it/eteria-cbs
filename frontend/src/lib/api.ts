@@ -49,6 +49,7 @@ export type EventoChat =
   | { tipo: "token"; texto: string }
   | { tipo: "ferramenta"; nome: string; rotulo: string }
   | { tipo: "conectar"; toolkit: string }
+  | { tipo: "leitura"; item: import("@/components/Palco").Leitura }
   | { tipo: "sugestoes"; itens: string[] }
   | { tipo: "aviso"; mensagem: string }
   | { tipo: "fim" };
@@ -77,7 +78,10 @@ export async function enviarMensagem(
       buffer = buffer.slice(fim + 2);
       const nome = bloco.match(/^event: (.+)$/m)?.[1];
       const dados = bloco.match(/^data: (.+)$/m)?.[1];
-      if (nome && dados) aoReceber({ tipo: nome, ...JSON.parse(dados) } as EventoChat);
+      if (nome && dados) {
+        const conteudo = JSON.parse(dados);
+        aoReceber((nome === "leitura" ? { tipo: nome, item: conteudo } : { tipo: nome, ...conteudo }) as EventoChat);
+      }
     }
   }
 }

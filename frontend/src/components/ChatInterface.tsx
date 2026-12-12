@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AlertCircle, ArrowUp, CheckCircle2, Menu, Plus } from "lucide-react";
+import { AlertCircle, ArrowRight, ArrowUp, CheckCircle2, ChevronDown, History, Menu, Plug, Plus, Sparkles, Eye } from "lucide-react";
 import { api, enviarMensagem, getSupabase, type Simulacao } from "@/lib/api";
 import {
   carregarConectores,
@@ -14,12 +14,12 @@ import {
   type Conector,
 } from "@/lib/conectores";
 import { AGENTE, AvatarAgente } from "./AvatarAgente";
-import { BarraLateral, type Aba, type ConversaResumo, type Memoria, type SimulacaoResumo } from "./BarraLateral";
+import { BarraLateral, type Memoria, type SimulacaoResumo } from "./BarraLateral";
 import { ComposioAuthModal, type Acesso } from "./ComposioAuthModal";
 import { FileUploader } from "./FileUploader";
-import { Logo } from "./Logo";
+import { Historico, type ConversaResumo } from "./Historico";
 import { MenuMais } from "./MenuMais";
-import { TaxComparisonCard } from "./TaxComparisonCard";
+import { Palco, type Leitura } from "./Palco";
 
 type Ferramenta = { nome: string; rotulo: string };
 type Mensagem = {
@@ -29,20 +29,25 @@ type Mensagem = {
   ferramentas: Ferramenta[];
   conectar: string[];
   avisos?: string[];
-  simulacao?: Simulacao;
   pendente?: boolean;
   erro?: boolean;
 };
 
 const SIMULAR = "Simular uma nota fiscal";
-const SUGESTOES_INICIAIS = [SIMULAR, "Como o Split Payment afeta meu caixa?", "O que muda em 2027 com a CBS?"];
+const PEDIDOS_COMUNS = [
+  SIMULAR,
+  "Como o Split Payment afeta o caixa do meu cliente?",
+  "O que muda em 2027 com a CBS?",
+  "Consulte o CNPJ de um cliente e diga o regime dele",
+];
 
 const novoId = () => crypto.randomUUID();
 
 export function ChatInterface({ email, escritorio }: { email: string | null; escritorio: string | null }) {
   const [conversaId, setConversaId] = useState(novoId);
   const [mensagens, setMensagens] = useState<Mensagem[]>([]);
-  const [sugestoes, setSugestoes] = useState<string[]>(SUGESTOES_INICIAIS);
+  const [leituras, setLeituras] = useState<Leitura[]>([]);
+  const [sugestoes, setSugestoes] = useState<string[]>([]);
   const [texto, setTexto] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const [mostrarUpload, setMostrarUpload] = useState(false);
@@ -53,11 +58,16 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   const [simulacoes, setSimulacoes] = useState<SimulacaoResumo[]>([]);
   const [conversas, setConversas] = useState<ConversaResumo[]>([]);
   const [memorias, setMemorias] = useState<Memoria[]>([]);
-  const [painel, setPainel] = useState<{ aberto: boolean; aba: Aba }>({ aberto: false, aba: "conversas" });
+  const [palcoVisivel, setPalcoVisivel] = useState(true);
+  const [palcoAmpliado, setPalcoAmpliado] = useState(false);
+  // No celular a tela mostra a conversa ou o palco, um de cada vez.
+  const [vistaCelular, setVistaCelular] = useState<"conversa" | "palco">("conversa");
+  const [pedidoMenu, setPedidoMenu] = useState(0);
+  const [pedidoHistorico, setPedidoHistorico] = useState(0);
   const [appModal, setAppModal] = useState<string | null>(null);
   const aguardandoApp = useRef<string | null>(null);
   const ocupadoRef = useRef(false);
-  const rolagem = useRef<HTMLElement>(null);
+  const rolagem = useRef<HTMLDivElement>(null);
   // Enquanto o usuário estiver no fim da conversa, a tela acompanha cada trecho da resposta.
   const grudadoNoFim = useRef(true);
   const campo = useRef<HTMLTextAreaElement>(null);
@@ -84,6 +94,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
 
   useEffect(() => {
     const el = rolagem.current;
+    // Sem mensagens, a coluna fica no topo para mostrar o cartão de boas-vindas inteiro.
     if (!el || (mensagens.length === 0 && !mostrarUpload)) return;
     if (grudadoNoFim.current) el.scrollTop = el.scrollHeight;
   }, [mensagens, mostrarUpload]);
@@ -98,6 +109,19 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
 
   const atualizarUltima = (alterar: (m: Mensagem) => Mensagem) =>
     setMensagens((lista) => [...lista.slice(0, -1), alterar(lista[lista.length - 1])]);
+
+  /** Leva ao palco o que o Dimy leu; simulações chegam só com o id e são buscadas inteiras. */
+  const adicionarLeitura = useCallback(async (bruta: Omit<Leitura, "id">) => {
+    let item: Leitura = { ...bruta, id: novoId() };
+    if (item.tipo === "simulacao" && item.simulacao_id && !item.simulacao) {
+      try {
+        item = { ...item, simulacao: await api<Simulacao>(`/api/simulacoes/${item.simulacao_id}`) };
+      } catch {
+        return;
+      }
+    }
+    setLeituras((l) => [...l, item]);
+  }, []);
 
   const enviar = useCallback(
     async (conteudo: string, opcoes: { mostrar?: boolean; simulacaoId?: string | null } = {}) => {
@@ -120,6 +144,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
             if (ev.tipo === "token") atualizarUltima((m) => ({ ...m, texto: m.texto + ev.texto }));
             if (ev.tipo === "ferramenta")
               atualizarUltima((m) => ({ ...m, ferramentas: [...m.ferramentas, { nome: ev.nome, rotulo: ev.rotulo }] }));
+            if (ev.tipo === "leitura") adicionarLeitura(ev.item);
             if (ev.tipo === "conectar")
               atualizarUltima((m) => ({ ...m, conectar: [...new Set([...m.conectar, ev.toolkit])] }));
             if (ev.tipo === "sugestoes") setSugestoes(ev.itens);
@@ -132,11 +157,10 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
         atualizarUltima((m) => ({ ...m, pendente: false }));
         ocupadoRef.current = false;
         setOcupado(false);
-        // Título novo na lista e fatos que o Dimy tenha guardado na memória.
         carregarListas();
       }
     },
-    [conversaId, simulacaoFoco, carregarListas],
+    [conversaId, simulacaoFoco, carregarListas, adicionarLeitura],
   );
 
   // Depois do login, a Composio manda a outra aba para /conectado, que avisa esta aba.
@@ -152,7 +176,6 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
       }
       setMensagens((l) => [...l, sistema(`${nomeApp(app)} conectado.`)]);
       atualizarConectores();
-      // Só retoma a conversa se ela já tiver começado; conectar pelo menu não dispara resposta.
       if (!ocupadoRef.current && mensagensRef.current.some((m) => m.papel === "usuario")) {
         enviar(`${nomeApp(app)} está conectado. Continue o pedido anterior; se não houver, apenas confirme.`, {
           mostrar: false,
@@ -193,47 +216,46 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   function aoSimular(simulacao: Simulacao) {
     setMostrarUpload(false);
     setSimulacaoFoco(simulacao.simulacao_id);
-    setMensagens((l) => [...l, { id: novoId(), papel: "sistema", texto: "", ferramentas: [], conectar: [], simulacao }]);
+    adicionarLeitura({ tipo: "simulacao", titulo: simulacao.nota.emitente.razao_social ?? "Simulação", simulacao });
+    setMensagens((l) => [...l, sistema("Simulação montada no palco ao lado.")]);
+    setPalcoVisivel(true);
     enviar("Analise esta simulação e me dê o parecer executivo para o cliente, com foco no caixa.", {
       mostrar: false,
       simulacaoId: simulacao.simulacao_id,
     });
   }
 
-  function usarSugestao(s: string) {
+  function usarPedido(s: string) {
     if (s === SIMULAR) setMostrarUpload(true);
     else enviar(s);
   }
 
-  const fecharPainel = useCallback(() => setPainel((p) => ({ ...p, aberto: false })), []);
-
   function novaConversa() {
-    fecharPainel();
     setConversaId(novoId());
     setMensagens([]);
-    setSugestoes(SUGESTOES_INICIAIS);
+    setLeituras([]);
+    setSugestoes([]);
     setSimulacaoFoco(null);
     setMostrarUpload(false);
+    setVistaCelular("conversa");
   }
 
   async function abrirConversa(id: string) {
-    if (ocupadoRef.current) return;
-    fecharPainel();
-    if (id === conversaId) return;
+    if (ocupadoRef.current || id === conversaId) return;
     try {
       const salvas = await api<{ papel: Mensagem["papel"]; texto: string; extras: Record<string, unknown> }[]>(
         `/api/conversas/${id}`,
       );
       const lista: Mensagem[] = [];
+      const doPalco: Omit<Leitura, "id">[] = [];
       for (const m of salvas) {
         if (m.papel === "usuario" && m.extras?.oculta) continue;
         if (m.papel === "sistema" && m.extras?.simulacao_id) {
-          try {
-            const simulacao = await api<Simulacao>(`/api/simulacoes/${m.extras.simulacao_id}`);
-            lista.push({ id: novoId(), papel: "sistema", texto: "", ferramentas: [], conectar: [], simulacao });
-          } catch {}
+          doPalco.push({ tipo: "simulacao", titulo: "Simulação", simulacao_id: String(m.extras.simulacao_id) });
+          lista.push(sistema("Simulação montada no palco ao lado."));
           continue;
         }
+        doPalco.push(...(((m.extras?.leituras as Omit<Leitura, "id">[]) ?? []) as Omit<Leitura, "id">[]));
         lista.push({
           id: novoId(),
           papel: m.papel,
@@ -246,9 +268,11 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
       grudadoNoFim.current = true;
       setConversaId(id);
       setMensagens(lista);
+      setLeituras([]);
       setSugestoes([]);
       setSimulacaoFoco(null);
       setMostrarUpload(false);
+      for (const item of doPalco) await adicionarLeitura(item);
     } catch (e) {
       setMensagens((l) => [...l, sistema((e as Error).message, true)]);
     }
@@ -268,184 +292,260 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   function abrirSimulacao(s: SimulacaoResumo) {
     novaConversa();
     setSimulacaoFoco(s.id);
+    adicionarLeitura({ tipo: "simulacao", titulo: s.nome_arquivo, simulacao_id: s.id });
     enviar(`Retome a simulação do arquivo ${s.nome_arquivo} e resuma o impacto.`, { simulacaoId: s.id });
+  }
+
+  function abrirConectores() {
+    atualizarConectores();
+    setMenuMais(true);
   }
 
   async function sair() {
     (await getSupabase()).auth.signOut();
   }
 
-  const vazio = mensagens.length === 0;
+  const vazio = mensagens.length === 0 && !mostrarUpload;
   const ativosConectados = conectores.filter((c) => c.conectado && c.ativo);
 
-  const campoMensagem = (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        enviar(texto);
-      }}
-      className="relative flex items-end gap-1 rounded-[26px] border border-border-dark bg-surface p-2 shadow-lg shadow-black/30 transition focus-within:border-[#3f3f46]"
-    >
-      {menuMais && (
-        <MenuMais
-          conectores={conectores}
-          carregando={carregandoConectores}
-          aoFechar={() => setMenuMais(false)}
-          aoAnexar={() => {
-            setMenuMais(false);
-            setMostrarUpload(true);
-          }}
-          aoConectar={(slug) => {
-            setMenuMais(false);
-            setAppModal(slug);
-          }}
-          aoAlternar={alternarConector}
-        />
-      )}
-      <button
-        type="button"
-        onClick={() => {
-          if (!menuMais) atualizarConectores();
-          setMenuMais((v) => !v);
-        }}
-        aria-label="Adicionar arquivo ou conector"
-        aria-expanded={menuMais}
-        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
-          menuMais ? "bg-raised text-pure-white" : "text-muted-grey hover:bg-raised hover:text-pure-white"
-        }`}
-      >
-        <Plus size={20} className={`transition ${menuMais ? "rotate-45" : ""}`} />
-      </button>
-      {ativosConectados.length > 0 && (
-        <div className="mb-2.5 flex shrink-0 -space-x-1.5" title={ativosConectados.map((c) => c.nome).join(", ")}>
-          {ativosConectados.slice(0, 4).map((c) => (
-            <span key={c.slug} className="flex h-6 w-6 items-center justify-center rounded-full border border-border-dark bg-obsidian">
-              <img src={logoApp(c.slug)} alt={c.nome} className="h-3.5 w-3.5" />
-            </span>
-          ))}
-        </div>
-      )}
-      <textarea
-        ref={campo}
-        value={texto}
-        onChange={(e) => setTexto(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            enviar(texto);
-          }
-        }}
-        rows={1}
-        maxLength={4000}
-        placeholder={`Pergunte ao ${AGENTE.nome}`}
-        className="max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-6 outline-none placeholder:text-muted-grey"
-      />
-      <button
-        disabled={ocupado || !texto.trim()}
-        aria-label="Enviar"
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-core-blue transition hover:brightness-110 disabled:bg-raised disabled:text-muted-grey"
-      >
-        <ArrowUp size={18} />
-      </button>
-    </form>
-  );
-
-  const chips = sugestoes.length > 0 && !ocupado && (
-    <div className={`flex flex-wrap gap-2 ${vazio ? "justify-center" : ""}`}>
-      {sugestoes.map((s) => (
-        <button
-          key={s}
-          onClick={() => usarSugestao(s)}
-          className="rounded-full border border-border-dark px-3.5 py-1.5 text-[13px] text-[#d4d4d8] transition hover:border-electric-purple hover:text-pure-white"
-        >
-          {s}
-        </button>
-      ))}
-    </div>
-  );
-
   return (
-    <div className="flex h-dvh">
+    <div className="flex h-dvh bg-obsidian">
       <BarraLateral
-        aberta={painel.aberto}
-        aba={painel.aba}
         email={email}
         escritorio={escritorio}
-        conversas={conversas}
-        atual={conversaId}
         simulacoes={simulacoes}
         memorias={memorias}
-        aoAbrirPainel={(aba) => setPainel({ aberto: true, aba })}
-        aoFechar={fecharPainel}
-        aoNova={novaConversa}
-        aoAbrirConversa={abrirConversa}
-        aoApagarConversa={apagarConversa}
         aoSimular={() => {
-          fecharPainel();
+          setVistaCelular("conversa");
           setMostrarUpload(true);
         }}
+        aoConectores={abrirConectores}
         aoAbrirSimulacao={abrirSimulacao}
         aoEsquecer={esquecer}
         aoSair={sair}
+        pedidoAbrir={pedidoMenu}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col lg:pl-16">
-        {/* Topo só no celular, onde a faixa de ícones não aparece */}
-        <header className="flex items-center gap-3 px-3 py-2.5 lg:hidden">
-          <button
-            onClick={() => setPainel((p) => ({ ...p, aberto: true }))}
-            aria-label="Abrir o menu"
-            className="rounded-lg p-2 text-muted-grey hover:bg-surface hover:text-pure-white"
-          >
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Topo */}
+        <header className="flex h-16 shrink-0 items-center gap-3 border-b border-border-dark px-4 lg:px-5">
+          <button onClick={() => setPedidoMenu((n) => n + 1)} aria-label="Abrir o menu" className="rounded-lg p-2 text-muted-grey hover:bg-surface lg:hidden">
             <Menu size={20} />
           </button>
-          <Logo tamanho={18} />
+          <span
+            aria-hidden
+            className="h-8 w-8 shrink-0 rounded-full"
+            style={{
+              background:
+                "radial-gradient(circle at 32% 28%, rgb(255 255 255 / 0.45) 0%, transparent 40%), linear-gradient(150deg, #ffa24a 0%, #ff6b00 35%, #6f7cff 65%, #0066ff 100%)",
+            }}
+          />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs text-muted-grey">Eteria CBS · a Reforma Tributária por conversa</p>
+            <p className="truncate text-[15px] font-semibold">{AGENTE.nome} · Especialista em CBS e IBS</p>
+          </div>
+          <button
+            onClick={() => setVistaCelular((v) => (v === "conversa" ? "palco" : "conversa"))}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-dark px-3 py-1.5 text-xs lg:hidden"
+          >
+            <Eye size={14} /> {vistaCelular === "conversa" ? "Palco" : "Conversa"}
+            {leituras.length > 0 && vistaCelular === "conversa" && <span className="h-1.5 w-1.5 rounded-full bg-signal-orange" />}
+          </button>
+          <button onClick={() => setPedidoHistorico((n) => n + 1)} aria-label="Conversas anteriores" className="rounded-lg p-2 text-muted-grey hover:bg-surface lg:hidden">
+            <History size={20} />
+          </button>
         </header>
 
-        <main
-          ref={rolagem}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            grudadoNoFim.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-          }}
-          className={`flex-1 overflow-y-auto ${vazio && !mostrarUpload ? "flex items-center" : ""}`}
-        >
-          {vazio && !mostrarUpload ? (
-            <section className="mx-auto w-full max-w-[720px] px-4 pb-[10vh]">
-              <div className="flex flex-col items-center text-center">
-                <AvatarAgente tamanho={64} destaque />
-                <h1 className="mt-6 text-[28px] font-semibold tracking-tight sm:text-[32px]">
-                  Como posso ajudar hoje<span className="text-signal-orange">?</span>
-                </h1>
-                <p className="mt-2 max-w-md text-[15px] text-muted-grey">
-                  Sou o {AGENTE.nome}. Tiro dúvidas sobre CBS, IBS e Split Payment e simulo o impacto das suas notas fiscais.
-                </p>
+        <div className="flex min-h-0 flex-1">
+          {/* Coluna da conversa */}
+          <section
+            className={`min-w-0 flex-col border-border-dark ${palcoAmpliado ? "hidden" : vistaCelular === "palco" ? "hidden lg:flex" : "flex"} ${
+              palcoVisivel ? "w-full lg:w-[min(560px,44%)] lg:border-r" : "w-full"
+            }`}
+          >
+            <div
+              ref={rolagem}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                grudadoNoFim.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+              }}
+              className="flex-1 overflow-y-auto px-4 py-5 lg:px-5"
+            >
+              <div className={`mx-auto w-full space-y-6 ${palcoVisivel ? "" : "max-w-[760px]"}`}>
+                {vazio && (
+                  <div className="rounded-2xl border border-border-dark bg-gradient-to-b from-electric-purple/10 to-surface/40 p-5">
+                    <div className="flex items-center gap-4">
+                      <AvatarAgente tamanho={56} />
+                      <div>
+                        <p className="text-[13px] text-muted-grey">Especialista</p>
+                        <p className="text-[20px] font-semibold tracking-tight">
+                          Oi! Sou o {AGENTE.nome}
+                          <span className="text-signal-orange">.</span>
+                        </p>
+                      </div>
+                    </div>
+                    <p className="mt-4 text-[15px] leading-7 text-[#e4e4e7]">
+                      Eu explico a Reforma Tributária na prática: CBS, IBS, Imposto Seletivo e Split Payment, com a calculadora
+                      oficial da Receita.
+                    </p>
+                    <p className="mt-2 text-[14px] leading-6 text-muted-grey">
+                      O que eu ler para responder aparece no palco à direita, inteiro. Peço o seu sim antes de enviar qualquer coisa.
+                    </p>
+                    <p className="mt-5 text-[13px] font-medium text-muted-grey">Pedidos comuns</p>
+                    <div className="mt-2 space-y-2">
+                      {PEDIDOS_COMUNS.map((p) => (
+                        <button
+                          key={p}
+                          onClick={() => usarPedido(p)}
+                          className="group flex w-full items-center gap-3 rounded-xl bg-raised/70 px-4 py-3 text-left text-[14px] transition hover:bg-raised"
+                        >
+                          <Sparkles size={16} className="shrink-0 text-[#a78bfa]" />
+                          <span className="flex-1">{p}</span>
+                          <ArrowRight size={16} className="text-muted-grey transition group-hover:translate-x-0.5 group-hover:text-pure-white" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {mensagens.map((m) => (
+                  <MensagemView key={m.id} m={m} aoConectar={setAppModal} aoVerPalco={() => setVistaCelular("palco")} />
+                ))}
+                {mostrarUpload && <FileUploader aoFechar={() => setMostrarUpload(false)} aoSimular={aoSimular} />}
+                {sugestoes.length > 0 && !ocupado && (
+                  <div className="flex flex-wrap gap-2">
+                    {sugestoes.map((s) => (
+                      <button
+                        key={s}
+                        onClick={() => enviar(s)}
+                        className="rounded-full border border-border-dark px-3 py-1.5 text-[13px] text-[#d4d4d8] transition hover:border-electric-purple hover:text-pure-white"
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-              <div className="mt-8">{campoMensagem}</div>
-              <div className="mt-4">{chips}</div>
-            </section>
-          ) : (
-            <div className="mx-auto w-full max-w-[720px] space-y-7 px-4 py-6">
-              {mensagens.map((m) => (
-                <MensagemView key={m.id} m={m} aoConectar={setAppModal} />
-              ))}
-              {mostrarUpload && <FileUploader aoFechar={() => setMostrarUpload(false)} aoSimular={aoSimular} />}
+            </div>
+
+            {/* Campo de mensagem */}
+            <div className="px-4 pb-3 lg:px-5">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  enviar(texto);
+                }}
+                className="relative rounded-2xl border border-[#2a2a33] bg-surface p-2 shadow-[0_0_0_4px_rgb(0_102_255/0.06)] transition focus-within:border-core-blue/50"
+              >
+                {menuMais && (
+                  <MenuMais
+                    conectores={conectores}
+                    carregando={carregandoConectores}
+                    aoFechar={() => setMenuMais(false)}
+                    aoAnexar={() => {
+                      setMenuMais(false);
+                      setMostrarUpload(true);
+                    }}
+                    aoConectar={(slug) => {
+                      setMenuMais(false);
+                      setAppModal(slug);
+                    }}
+                    aoAlternar={alternarConector}
+                  />
+                )}
+                <textarea
+                  ref={campo}
+                  value={texto}
+                  onChange={(e) => setTexto(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      enviar(texto);
+                    }
+                  }}
+                  rows={2}
+                  maxLength={4000}
+                  placeholder="Pergunte sobre a reforma ou peça uma simulação..."
+                  className="max-h-48 min-h-14 w-full resize-none bg-transparent px-3 py-2 text-[15px] leading-6 outline-none placeholder:text-muted-grey"
+                />
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!menuMais) atualizarConectores();
+                      setMenuMais((v) => !v);
+                    }}
+                    aria-label="Adicionar arquivo ou conector"
+                    aria-expanded={menuMais}
+                    className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
+                      menuMais ? "bg-raised text-pure-white" : "text-muted-grey hover:bg-raised hover:text-pure-white"
+                    }`}
+                  >
+                    <Plus size={19} className={`transition ${menuMais ? "rotate-45" : ""}`} />
+                  </button>
+                  {ativosConectados.length > 0 && (
+                    <div className="flex items-center gap-1 rounded-full border border-border-dark bg-obsidian/60 px-1.5 py-1" title={ativosConectados.map((c) => c.nome).join(", ")}>
+                      {ativosConectados.slice(0, 4).map((c) => (
+                        <span key={c.slug} className="flex h-6 w-6 items-center justify-center rounded-full bg-surface">
+                          <img src={logoApp(c.slug)} alt={c.nome} className="h-3.5 w-3.5" />
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex-1" />
+                  <span className="hidden items-center gap-1.5 rounded-full border border-border-dark px-3 py-1.5 text-[12px] text-muted-grey sm:inline-flex">
+                    <Sparkles size={13} className="text-[#a78bfa]" /> Gemini
+                  </span>
+                  <button
+                    disabled={ocupado || !texto.trim()}
+                    aria-label="Enviar"
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-core-blue transition hover:brightness-110 disabled:bg-raised disabled:text-muted-grey"
+                  >
+                    <ArrowUp size={18} />
+                  </button>
+                </div>
+              </form>
+              <div className="mt-2 flex items-center gap-4 px-1 text-[13px] text-muted-grey">
+                <button onClick={() => setMostrarUpload(true)} className="inline-flex items-center gap-1.5 hover:text-pure-white">
+                  <Sparkles size={14} /> Simular nota
+                </button>
+                <button onClick={abrirConectores} className="inline-flex items-center gap-1.5 hover:text-pure-white">
+                  <Plug size={14} /> Ferramentas <ChevronDown size={13} />
+                </button>
+                <span className="ml-auto hidden text-[11px] sm:inline">O {AGENTE.nome} pode errar. Confira antes de usar.</span>
+              </div>
+            </div>
+          </section>
+
+          {/* Palco */}
+          {(palcoVisivel || palcoAmpliado) && (
+            <div className={`${vistaCelular === "palco" ? "flex" : "hidden lg:flex"} min-w-0 flex-1`}>
+              <Palco
+                itens={leituras}
+                ampliado={palcoAmpliado}
+                aoAmpliar={() => setPalcoAmpliado((v) => !v)}
+                aoUsarSugestao={() => {
+                  setVistaCelular("conversa");
+                  campo.current?.focus();
+                }}
+              />
             </div>
           )}
-        </main>
-
-        {!(vazio && !mostrarUpload) && (
-          <div className="px-4 pb-3">
-            <div className="mx-auto w-full max-w-[720px] space-y-3">
-              {chips}
-              {campoMensagem}
-              <p className="text-center text-[11px] text-muted-grey">
-                O {AGENTE.nome} pode errar. Confira os valores antes de usar em obrigações.
-              </p>
-            </div>
-          </div>
-        )}
+        </div>
       </div>
+
+      <Historico
+        conversas={conversas}
+        atual={conversaId}
+        palcoVisivel={palcoVisivel}
+        aoAlternarPalco={() => {
+          setPalcoVisivel((v) => !v);
+          setPalcoAmpliado(false);
+        }}
+        aoNova={novaConversa}
+        aoAbrir={abrirConversa}
+        aoApagar={apagarConversa}
+        pedidoAbrir={pedidoHistorico}
+      />
 
       <ComposioAuthModal toolkit={appModal} aoFechar={() => setAppModal(null)} aoConfirmar={confirmarAcesso} />
     </div>
@@ -456,30 +556,40 @@ function sistema(texto: string, erro = false): Mensagem {
   return { id: novoId(), papel: "sistema", texto, ferramentas: [], conectar: [], erro };
 }
 
-function MensagemView({ m, aoConectar }: { m: Mensagem; aoConectar: (toolkit: string) => void }) {
+function MensagemView({
+  m,
+  aoConectar,
+  aoVerPalco,
+}: {
+  m: Mensagem;
+  aoConectar: (toolkit: string) => void;
+  aoVerPalco: () => void;
+}) {
   if (m.papel === "usuario")
     return (
       <div className="flex justify-end">
         {/* pre-line mantém as quebras de linha e junta espaços repetidos */}
-        <p className="max-w-[80%] whitespace-pre-line rounded-3xl bg-raised px-4 py-2.5 text-[15px] leading-6">{m.texto}</p>
+        <p className="max-w-[85%] whitespace-pre-line rounded-2xl rounded-br-md bg-raised px-4 py-2.5 text-[15px] leading-6">{m.texto}</p>
       </div>
     );
 
   if (m.papel === "sistema")
-    return m.simulacao ? (
-      <TaxComparisonCard simulacao={m.simulacao} />
-    ) : (
-      <p className={`flex items-center justify-center gap-1.5 text-xs ${m.erro ? "text-signal-orange" : "text-muted-grey"}`}>
+    return (
+      <button
+        onClick={aoVerPalco}
+        className={`mx-auto flex items-center gap-1.5 text-xs ${m.erro ? "text-signal-orange" : "text-muted-grey"}`}
+      >
         {m.erro ? <AlertCircle size={12} /> : <CheckCircle2 size={12} />} {m.texto}
-      </p>
+      </button>
     );
 
   return (
     <div className="flex gap-3">
       <div className="pt-0.5">
-        <AvatarAgente tamanho={28} />
+        <AvatarAgente tamanho={30} />
       </div>
       <div className="min-w-0 flex-1">
+        <p className="mb-1 text-[13px] font-semibold text-[#d4d4d8]">{AGENTE.nome}</p>
         {m.ferramentas.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-1.5">
             {m.ferramentas.map((f, i) => {
