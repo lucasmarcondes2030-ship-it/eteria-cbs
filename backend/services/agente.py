@@ -198,7 +198,11 @@ async def obter_conversa(conversa_id: str, usuario: supabase_db.Usuario) -> Conv
             salva = None
         if salva and salva["user_id"] != usuario.id:
             raise PermissionError("Esta conversa pertence a outro usuário.")
-        historico = [types.Content.model_validate(c) for c in (salva or {}).get("historico", [])]
+        historico = [
+            # Conversas gravadas antes da correção guardaram o resultado das ferramentas como "tool".
+            types.Content.model_validate({**c, "role": "user" if c.get("role") == "tool" else c.get("role")})
+            for c in (salva or {}).get("historico", [])
+        ]
         conversa = _conversas[conversa_id] = Conversa(
             id=conversa_id, user_id=usuario.id, tenant_id=usuario.tenant_id, historico=historico, titulada=bool(salva)
         )
@@ -454,8 +458,9 @@ async def responder(
             respostas.append(
                 types.Part(function_response=types.FunctionResponse(id=chamada.id, name=nome, response=resposta))
             )
-        # Todas as respostas da rodada vão juntas, como o Gemini espera.
-        conversa.historico.append(types.Content(role="tool", parts=respostas))
+        # Todas as respostas da rodada vão juntas. A API do Gemini (AI Studio) só aceita os papéis
+        # "user" e "model": o resultado das ferramentas volta como "user".
+        conversa.historico.append(types.Content(role="user", parts=respostas))
     else:
         aviso = "\n\nParei aqui porque a tarefa exigiu etapas demais. Pode me dizer como continuar?"
         tela["texto"] += aviso
