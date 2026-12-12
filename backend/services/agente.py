@@ -9,6 +9,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import AsyncIterator
 
 from agno.agent import Agent
@@ -28,6 +29,8 @@ log = logging.getLogger(__name__)
 # Limite de chamadas de ferramenta por pergunta, para uma tarefa não rodar sem fim.
 MAX_CHAMADAS = 6
 CONVERSA_EXPIRA_SEGUNDOS = 6 * 60 * 60
+# Fatos recentes conferidos, que entram nas instruções (o modelo pode não saber deles).
+NOVIDADES = (Path(__file__).resolve().parent.parent / "dados" / "novidades.md").read_text(encoding="utf-8")
 
 INSTRUCOES = """Você é o Dimy, especialista da Eteria em Reforma Tributária do consumo: CBS, IBS e Imposto
 Seletivo (EC 132/2023, LC 214/2025, LC 227/2026 e o Regulamento da CBS). Você conversa com contadores e
@@ -57,6 +60,9 @@ Ferramentas: use só o necessário
   invente alíquota, valor ou artigo. Se precisar de um exemplo sem dados do cliente, diga que é ilustrativo
   e use as alíquotas de referência informadas pela calculadora da Receita.
 - CNPJ: consultar_cnpj.
+- Alíquota vigente, prazo, votação, regulamento ou "o que mudou": pesquisar_novidades antes de responder.
+  Seu conhecimento de treino pode estar velho; o que a busca e as Novidades conferidas dizem vale mais.
+  Cite a fonte e a data, e diga se a norma já está valendo ou só foi aprovada.
 - Não repita a mesma consulta. Três chamadas de ferramenta costumam bastar; se não encontrar, diga o que
   faltou e responda com o que é seguro, deixando claro o que é interpretação.
 
@@ -124,6 +130,13 @@ FERRAMENTAS_LOCAIS = [
         ["cnpj"],
     ),
     _ferramenta(
+        "pesquisar_novidades",
+        "Pesquisa na internet, em fontes oficiais (Senado, Diário Oficial, Receita, Fazenda), a informação "
+        "mais recente da reforma: alíquotas aprovadas, prazos, votações e regulamentos. Devolve resumo e fontes.",
+        {"pergunta": {"type": "string", "description": "O que pesquisar, objetivo, por exemplo alíquota de referência da CBS 2027"}},
+        ["pergunta"],
+    ),
+    _ferramenta(
         "consultar_lei",
         "Lê o texto de uma norma federal brasileira no acervo de legislação: Constituição, leis, leis "
         "complementares, decretos, decretos-lei, medidas provisórias e emendas. Peça um artigo ou um termo "
@@ -153,6 +166,7 @@ ROTULOS = {
     "salvar_parecer": "Salvando o parecer",
     "consultar_cnpj": "Consultando o CNPJ na Receita",
     "consultar_lei": "Lendo a legislação",
+    "pesquisar_novidades": "Pesquisando novidades",
     "COMPOSIO_SEARCH_TOOLS": "Procurando a ação no app",
     "COMPOSIO_MULTI_EXECUTE_TOOL": "Executando no app",
     "COMPOSIO_MANAGE_CONNECTIONS": "Verificando a conexão do app",
@@ -255,6 +269,8 @@ def _entrada_valida(entrada, ferramenta: dict | None) -> bool:
 
 
 async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: ReceitaEngine) -> str:
+    if nome == "pesquisar_novidades":
+        return json.dumps(await gemini.pesquisar_novidades(args["pergunta"]), ensure_ascii=False)
     if nome == "buscar_legislacao":
         trechos = await rag_fiscal.buscar_legislacao(args["pergunta"])
         return json.dumps(trechos or {"aviso": "Nenhum trecho relevante na base."}, ensure_ascii=False)
@@ -340,6 +356,14 @@ def _leitura(nome: str, args: dict, resposta: dict) -> dict | None:
                 {"titulo": t.get("titulo"), "referencia": t.get("referencia"), "texto": (t.get("trecho") or "")[:1200]}
                 for t in trechos[:5]
             ],
+        }
+    if nome == "pesquisar_novidades":
+        fontes = "\n".join(f"- [{f['titulo']}]({f['uri']})" for f in resposta.get("fontes", []))
+        return {
+            "tipo": "busca",
+            "titulo": "Novidades da reforma",
+            "subtitulo": args.get("pergunta", ""),
+            "texto": resposta.get("resumo", "") + (f"\n\n**Fontes**\n{fontes}" if fontes else ""),
         }
     if nome == "consultar_cnpj":
         return {"tipo": "cnpj", "titulo": resposta.get("razao_social") or "Empresa", "subtitulo": resposta.get("cnpj"), "dados": resposta}
@@ -440,7 +464,7 @@ def _criar_agente(conversa: Conversa, engine: ReceitaEngine, pendentes: list[str
     return Agent(
         name="Dimy",
         model=Gemini(id=settings.modelo_chat, api_key=settings.gemini_api_key),
-        instructions=INSTRUCOES,
+        instructions=INSTRUCOES + "\n\n" + NOVIDADES,
         tools=_ferramentas(conversa, engine, pendentes),
         tool_call_limit=MAX_CHAMADAS,
         db=banco(),

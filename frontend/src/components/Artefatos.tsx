@@ -10,6 +10,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Globe,
   LayoutGrid,
   MessageSquareText,
   Scale,
@@ -22,7 +23,7 @@ import { TaxComparisonCard } from "./TaxComparisonCard";
 /** O que o Dimy leu ou montou (vem do evento "leitura" do chat ou de uma simulação). */
 export type Leitura = {
   id: string;
-  tipo: "lei" | "legislacao" | "cnpj" | "calculo" | "dados" | "simulacao" | "parecer";
+  tipo: "lei" | "legislacao" | "busca" | "cnpj" | "calculo" | "dados" | "simulacao" | "parecer";
   titulo: string;
   subtitulo?: string;
   texto?: string;
@@ -36,6 +37,7 @@ export type Leitura = {
 const ICONES: Record<Leitura["tipo"], LucideIcon> = {
   lei: Scale,
   legislacao: BookOpen,
+  busca: Globe,
   cnpj: Building2,
   calculo: Calculator,
   dados: LayoutGrid,
