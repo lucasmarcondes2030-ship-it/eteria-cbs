@@ -506,7 +506,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
                   )}
                   <div className="flex-1" />
                   <span className="hidden items-center gap-1.5 rounded-full border border-border-dark px-3 py-1.5 text-[12px] text-muted-grey sm:inline-flex">
-                    <Sparkles size={13} className="text-[#a78bfa]" /> Gemini
+                    <img src="/marca/eia-simbolo.png" alt="" className="h-3 w-auto" /> Eteria IA
                   </span>
                   <button
                     disabled={ocupado || !texto.trim()}
