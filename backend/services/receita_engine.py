@@ -46,8 +46,10 @@ class ReceitaEngine:
 
     async def saudavel(self) -> bool:
         try:
-            resposta = await self.cliente.get(get_settings().receita_calc_health_url, timeout=3)
-            return resposta.status_code == 200 and "UP" in resposta.text
+            url = get_settings().receita_calc_health_url
+            resposta = await self.cliente.get(url, timeout=5)
+            # A calculadora local responde {"status":"UP"}; a online é checada pela rota de versão.
+            return resposta.status_code == 200 and ("/health" not in url or "UP" in resposta.text)
         except httpx.HTTPError:
             return False
 
@@ -171,7 +173,10 @@ class ReceitaEngine:
             raise ErroCalculadora(f"Calculadora recusou a operação ({resposta.status_code}): {resposta.text[:500]}")
         aviso_simulado = resposta.headers.get("x-warning-dados-simulados")
         if aviso_simulado:
-            avisos.append(aviso_simulado)
+            # A calculadora manda só um código; o texto explica ao contador o que ele significa.
+            avisos.append(
+                f"Cálculo simulado pela Receita com alíquotas de referência, ainda não definitivas (aviso {aviso_simulado})."
+            )
         return self._resumir(resposta.json(), avisos, bool(aviso_simulado))
 
     @staticmethod

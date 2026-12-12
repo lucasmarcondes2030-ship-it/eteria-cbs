@@ -2,17 +2,22 @@ services:
   - type: web
     name: eteria-cbs
     runtime: docker
-    plan: standard
+    # Plano gratuito: sem a calculadora em Java no contêiner, usando a versão online da Receita.
+    # Para rodar a calculadora local, troque para standard e ajuste as três variáveis abaixo
+    # (CALCULADORA_LOCAL=true e as URLs em 127.0.0.1).
+    plan: free
     region: oregon
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     envVars:
       - key: ENVIRONMENT
         value: production
+      - key: CALCULADORA_LOCAL
+        value: "false"
       - key: RECEITA_CALC_INTERNAL_URL
-        value: http://127.0.0.1:8080/api/calculadora
+        value: https://piloto-cbs.tributos.gov.br/servico/calculadora-consumo/api/calculadora
       - key: RECEITA_CALC_HEALTH_URL
-        value: http://127.0.0.1:9101/health
+        value: https://piloto-cbs.tributos.gov.br/servico/calculadora-consumo/api/calculadora/dados-abertos/versao
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: GEMINI_API_KEY
