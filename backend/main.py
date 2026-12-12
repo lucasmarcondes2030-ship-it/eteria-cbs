@@ -5,6 +5,7 @@ from pathlib import Path
 
 import httpx
 import logging
+import os
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -50,7 +51,13 @@ async def erro_calculadora(_: Request, erro: ErroCalculadora):
 @app.get("/health")
 async def health(eng: ReceitaEngine = Depends(engine)):
     calculadora = await eng.saudavel()
-    return {"status": "ok" if calculadora else "degradado", "api": "ok", "calculadora_receita": calculadora}
+    return {
+        "status": "ok" if calculadora else "degradado",
+        "api": "ok",
+        "calculadora_receita": calculadora,
+        # O Render informa o commit publicado; ajuda a confirmar qual versão está no ar.
+        "versao": os.environ.get("RENDER_GIT_COMMIT", "local")[:7],
+    }
 
 
 @app.get("/api/config")
