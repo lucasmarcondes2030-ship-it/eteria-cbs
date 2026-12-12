@@ -94,7 +94,7 @@ export function FileUploader({
           {etapa === "lendo" ? (
             <>
               <Loader2 className="animate-spin text-electric-purple" />
-              <span>Lendo a nota com Gemini...</span>
+              <span>Lendo a nota com a Eteria IA...</span>
             </>
           ) : (
             <>
