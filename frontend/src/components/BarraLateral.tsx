@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect } from "react";
-import { Brain, FileText, FileUp, LogOut, MessageSquarePlus, MessagesSquare, PanelLeftClose, PanelLeftOpen, Trash2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, Brain, FileText, LogOut, PanelLeftClose, PanelLeftOpen, Plug, Sparkles, X, type LucideIcon } from "lucide-react";
 import { brl } from "@/lib/api";
-import { Logo, Simbolo } from "./Logo";
+import { AGENTE } from "./AvatarAgente";
 
-export type ConversaResumo = { id: string; titulo: string; atualizada_em: string };
 export type Memoria = { id: string; conteudo: string };
 export type SimulacaoResumo = {
   id: string;
@@ -13,224 +12,214 @@ export type SimulacaoResumo = {
   created_at: string;
   impacto_split_payment: { retencao_imediata: number; valor_faturado: number };
 };
-export type Aba = "conversas" | "notas" | "memoria";
+type Vista = "menu" | "notas" | "memoria";
 
-function grupo(data: string): string {
-  const quando = new Date(data);
-  const dias = (Date.now() - quando.getTime()) / 86_400_000;
-  if (quando.toDateString() === new Date().toDateString()) return "Hoje";
-  if (dias < 7) return "Últimos 7 dias";
-  if (dias < 30) return "Últimos 30 dias";
-  return "Anteriores";
+function Dica({ texto }: { texto: string }) {
+  return (
+    <span className="pointer-events-none absolute left-14 z-50 whitespace-nowrap rounded-md border border-border-dark bg-surface px-2 py-1 text-xs text-pure-white opacity-0 shadow-lg transition group-hover:opacity-100">
+      {texto}
+    </span>
+  );
 }
 
-function BotaoRail({
+function IconeRail({ icone: Icone, rotulo, onClick, destaque }: { icone: LucideIcon; rotulo: string; onClick: () => void; destaque?: boolean }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-label={rotulo}
+      className={`group relative flex h-10 w-10 items-center justify-center rounded-full transition ${
+        destaque ? "bg-electric-purple text-pure-white hover:brightness-110" : "text-muted-grey hover:bg-raised hover:text-pure-white"
+      }`}
+    >
+      <Icone size={18} />
+      <Dica texto={rotulo} />
+    </button>
+  );
+}
+
+function ItemPainel({
   icone: Icone,
-  rotulo,
+  foto,
+  titulo,
+  descricao,
   ativo,
+  destaque,
   onClick,
 }: {
-  icone: typeof Brain;
-  rotulo: string;
+  icone?: LucideIcon;
+  foto?: string;
+  titulo: string;
+  descricao: string;
   ativo?: boolean;
+  destaque?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       onClick={onClick}
-      title={rotulo}
-      aria-label={rotulo}
-      className={`group relative flex h-10 w-10 items-center justify-center rounded-xl transition ${
-        ativo ? "bg-raised text-pure-white" : "text-muted-grey hover:bg-raised hover:text-pure-white"
-      }`}
+      className={`relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${ativo ? "bg-raised" : "hover:bg-raised/70"}`}
     >
-      <Icone size={19} />
-      {/* Dica com o nome, para a faixa só com ícones */}
-      <span className="pointer-events-none absolute left-12 z-50 whitespace-nowrap rounded-md border border-border-dark bg-surface px-2 py-1 text-xs text-pure-white opacity-0 shadow-lg transition group-hover:opacity-100">
-        {rotulo}
+      {ativo && <span aria-hidden className="absolute -left-1 top-1/2 h-8 w-1 -translate-y-1/2 rounded-full bg-core-blue" />}
+      {foto ? (
+        <img src={foto} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover ring-2 ring-electric-purple/40" />
+      ) : (
+        Icone && (
+          <span
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+              destaque ? "bg-electric-purple text-pure-white" : "text-[#a78bfa]"
+            }`}
+          >
+            <Icone size={19} />
+          </span>
+        )
+      )}
+      <span className="min-w-0">
+        <span className="block text-[15px] font-medium">{titulo}</span>
+        <span className="block truncate text-[13px] text-muted-grey">{descricao}</span>
       </span>
     </button>
   );
 }
 
-/** Faixa de ícones sempre visível e painel flutuante que abre e fecha por cima da conversa. */
+/** Faixa de ícones à esquerda e painel que abre por cima, no estilo do Super Estúdio da Eteria. */
 export function BarraLateral({
-  aberta,
-  aba,
   email,
   escritorio,
-  conversas,
-  atual,
   simulacoes,
   memorias,
-  aoAbrirPainel,
-  aoFechar,
-  aoNova,
-  aoAbrirConversa,
-  aoApagarConversa,
   aoSimular,
+  aoConectores,
   aoAbrirSimulacao,
   aoEsquecer,
   aoSair,
+  pedidoAbrir = 0,
 }: {
-  aberta: boolean;
-  aba: Aba;
   email: string | null;
   escritorio: string | null;
-  conversas: ConversaResumo[];
-  atual: string;
   simulacoes: SimulacaoResumo[];
   memorias: Memoria[];
-  aoAbrirPainel: (aba: Aba) => void;
-  aoFechar: () => void;
-  aoNova: () => void;
-  aoAbrirConversa: (id: string) => void;
-  aoApagarConversa: (id: string) => void;
   aoSimular: () => void;
+  aoConectores: () => void;
   aoAbrirSimulacao: (s: SimulacaoResumo) => void;
   aoEsquecer: (id: string) => void;
   aoSair: () => void;
+  /** Contador: cada aumento abre o painel (usado pelos botões do topo no celular). */
+  pedidoAbrir?: number;
 }) {
+  const [aberto, setAberto] = useState(false);
+
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && aoFechar();
+    if (pedidoAbrir) setAberto(true);
+  }, [pedidoAbrir]);
+  const [vista, setVista] = useState<Vista>("menu");
+  const iniciais = (email ?? "?").slice(0, 2).toUpperCase();
+
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setAberto(false);
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
-  }, [aoFechar]);
+  }, []);
 
-  const iniciais = (email ?? "?").slice(0, 2).toUpperCase();
-  const grupos = conversas.reduce<Record<string, ConversaResumo[]>>((acc, c) => {
-    (acc[grupo(c.atualizada_em)] ??= []).push(c);
-    return acc;
-  }, {});
+  const abrir = (v: Vista = "menu") => {
+    setVista(v);
+    setAberto(true);
+  };
+  const executar = (acao: () => void) => () => {
+    setAberto(false);
+    acao();
+  };
 
   return (
     <>
-      {/* Faixa de ícones (computador) */}
-      <nav className="fixed inset-y-0 left-0 z-30 hidden w-16 flex-col items-center gap-1 border-r border-border-dark bg-surface py-3 lg:flex">
-        <button onClick={() => (aberta ? aoFechar() : aoAbrirPainel("conversas"))} title="Abrir o painel" className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl hover:bg-raised">
-          <Simbolo altura={12} />
-        </button>
-        <BotaoRail icone={MessageSquarePlus} rotulo="Nova conversa" onClick={aoNova} />
-        <BotaoRail icone={MessagesSquare} rotulo="Conversas" ativo={aberta && aba === "conversas"} onClick={() => aoAbrirPainel("conversas")} />
-        <BotaoRail icone={FileText} rotulo="Notas simuladas" ativo={aberta && aba === "notas"} onClick={() => aoAbrirPainel("notas")} />
-        <BotaoRail icone={Brain} rotulo="O que o Dimy lembra" ativo={aberta && aba === "memoria"} onClick={() => aoAbrirPainel("memoria")} />
-        <BotaoRail icone={FileUp} rotulo="Simular nota fiscal" onClick={aoSimular} />
-        <div className="flex-1" />
-        <BotaoRail icone={aberta ? PanelLeftClose : PanelLeftOpen} rotulo={aberta ? "Fechar o painel" : "Abrir o painel"} onClick={() => (aberta ? aoFechar() : aoAbrirPainel(aba))} />
-        <span title={email ?? ""} className="my-2 flex h-9 w-9 items-center justify-center rounded-full border border-border-dark bg-obsidian font-mono text-[11px] font-semibold">
-          {iniciais}
-        </span>
-        <BotaoRail icone={LogOut} rotulo="Sair" onClick={aoSair} />
+      {/* Faixa de ícones */}
+      <nav className="hidden w-[68px] shrink-0 flex-col items-center gap-2 py-3 lg:flex">
+        <div className="flex h-full w-[56px] flex-col items-center gap-2 rounded-2xl border border-border-dark bg-surface py-3">
+          <IconeRail icone={PanelLeftOpen} rotulo="Abrir o menu" onClick={() => abrir()} />
+          <button onClick={() => abrir()} aria-label={AGENTE.nome} className="group relative mt-1 rounded-full ring-2 ring-core-blue/70 ring-offset-2 ring-offset-surface">
+            <img src={AGENTE.foto} alt="" className="h-10 w-10 rounded-full object-cover" />
+            <Dica texto={`${AGENTE.nome} · Reforma Tributária`} />
+          </button>
+          <IconeRail icone={Sparkles} rotulo="Simular nota fiscal" onClick={aoSimular} destaque />
+          <span className="my-1 h-px w-8 bg-border-dark" />
+          <IconeRail icone={FileText} rotulo="Notas simuladas" onClick={() => abrir("notas")} />
+          <IconeRail icone={Brain} rotulo="O que o Dimy lembra" onClick={() => abrir("memoria")} />
+          <IconeRail icone={Plug} rotulo="Conectores" onClick={aoConectores} />
+          <div className="flex-1" />
+          <span title={email ?? ""} className="flex h-9 w-9 items-center justify-center rounded-full border border-border-dark bg-obsidian font-mono text-[11px] font-semibold">
+            {iniciais}
+          </span>
+          <IconeRail icone={LogOut} rotulo="Sair" onClick={aoSair} />
+        </div>
       </nav>
 
-      {/* Painel flutuante */}
-      {aberta && (
+      {aberto && (
         <>
-          <div className="fixed inset-0 z-40 bg-black/40 lg:bg-transparent" onClick={aoFechar} aria-hidden />
-          <aside className="fixed inset-y-2 left-2 z-50 flex w-[calc(100%-16px)] max-w-[320px] flex-col overflow-hidden rounded-2xl border border-border-dark bg-surface/95 shadow-2xl shadow-black/70 backdrop-blur-xl lg:left-[72px]">
-            <div className="flex items-center justify-between px-4 pb-2 pt-4">
-              <Logo tamanho={20} />
-              <button onClick={aoFechar} aria-label="Fechar o painel" className="rounded-lg p-1.5 text-muted-grey hover:bg-raised hover:text-pure-white">
-                <X size={18} />
-              </button>
-            </div>
+          <div className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm" onClick={() => setAberto(false)} aria-hidden />
+          <aside className="fixed inset-y-2 left-2 z-50 flex w-[calc(100%-16px)] max-w-[340px] flex-col rounded-2xl border border-border-dark bg-surface shadow-2xl shadow-black/70">
+            <button onClick={() => setAberto(false)} className="flex items-center gap-3 px-5 pb-2 pt-5 text-sm text-[#d4d4d8] hover:text-pure-white">
+              <PanelLeftClose size={18} /> Fechar
+            </button>
 
-            <div className="px-3 pt-2">
-              <button
-                onClick={aoNova}
-                className="flex w-full items-center gap-2 rounded-xl border border-border-dark px-3 py-2.5 text-sm font-medium transition hover:border-electric-purple hover:bg-electric-purple/10"
-              >
-                <MessageSquarePlus size={16} className="text-electric-purple" /> Nova conversa
-              </button>
-            </div>
+            {vista === "menu" ? (
+              <div className="flex-1 overflow-y-auto px-3 pb-3">
+                <p className="px-3 pb-2 pt-4 text-xs font-semibold uppercase tracking-wider text-muted-grey">Especialista</p>
+                <ItemPainel foto={AGENTE.foto} titulo={AGENTE.nome} descricao="Reforma Tributária, CBS e IBS" ativo onClick={() => setAberto(false)} />
+                <ItemPainel icone={Sparkles} destaque titulo="Simular nota fiscal" descricao="CBS, IBS e Split Payment de uma DANFE" onClick={executar(aoSimular)} />
 
-            <div className="mx-3 mt-3 grid grid-cols-3 rounded-xl bg-obsidian/60 p-1 text-xs">
-              {(
-                [
-                  ["conversas", "Conversas"],
-                  ["notas", "Notas"],
-                  ["memoria", "Memória"],
-                ] as const
-              ).map(([valor, rotulo]) => (
-                <button
-                  key={valor}
-                  onClick={() => aoAbrirPainel(valor)}
-                  className={`rounded-lg py-1.5 font-medium transition ${aba === valor ? "bg-raised text-pure-white" : "text-muted-grey hover:text-pure-white"}`}
-                >
-                  {rotulo}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-2 flex-1 overflow-y-auto px-2 pb-3">
-              {aba === "conversas" && (
-                <>
-                  {conversas.length === 0 && <p className="px-3 py-3 text-xs text-muted-grey">Suas conversas com o Dimy aparecem aqui.</p>}
-                  {Object.entries(grupos).map(([titulo, itens]) => (
-                    <div key={titulo} className="mb-2">
-                      <p className="px-3 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-muted-grey">{titulo}</p>
-                      {itens.map((c) => (
-                        <div key={c.id} className={`group flex items-center rounded-lg ${c.id === atual ? "bg-raised" : "hover:bg-raised/60"}`}>
-                          <button onClick={() => aoAbrirConversa(c.id)} className="min-w-0 flex-1 truncate px-3 py-2 text-left text-sm">
-                            {c.titulo}
-                          </button>
-                          <button
-                            onClick={() => aoApagarConversa(c.id)}
-                            aria-label={`Apagar a conversa ${c.titulo}`}
-                            className="mr-1 rounded p-1.5 text-muted-grey opacity-0 transition hover:text-danger focus:opacity-100 group-hover:opacity-100"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  ))}
-                </>
-              )}
-
-              {aba === "notas" && (
-                <>
-                  {simulacoes.length === 0 && <p className="px-3 py-3 text-xs text-muted-grey">As notas que você simular aparecem aqui.</p>}
-                  {simulacoes.map((s) => (
-                    <button key={s.id} onClick={() => aoAbrirSimulacao(s)} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-raised">
-                      <span className="block truncate text-sm">{s.nome_arquivo}</span>
-                      <span className="block font-mono text-[11px] text-muted-grey">
-                        retenção {brl(s.impacto_split_payment.retencao_imediata)} · {new Date(s.created_at).toLocaleDateString("pt-BR")}
-                      </span>
-                    </button>
-                  ))}
-                </>
-              )}
-
-              {aba === "memoria" && (
-                <>
-                  {memorias.length === 0 && (
-                    <p className="px-3 py-3 text-xs leading-5 text-muted-grey">
-                      O Dimy guarda sozinho o que você contar sobre seu escritório e seus clientes, para usar nas próximas conversas.
-                    </p>
-                  )}
-                  {memorias.map((m) => (
-                    <div key={m.id} className="group flex items-start gap-2 rounded-lg px-3 py-2 text-sm text-[#d4d4d8] hover:bg-raised">
-                      <span className="flex-1 leading-5">{m.conteudo}</span>
-                      <button onClick={() => aoEsquecer(m.id)} aria-label="Esquecer" className="text-muted-grey opacity-0 hover:text-danger group-hover:opacity-100">
-                        <X size={14} />
-                      </button>
-                    </div>
-                  ))}
-                </>
-              )}
-            </div>
-
-            <div className="flex items-center gap-3 border-t border-border-dark px-4 py-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border-dark bg-obsidian font-mono text-[11px] font-semibold">
-                {iniciais}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm">{email}</p>
-                {escritorio && <p className="truncate text-xs text-muted-grey">{escritorio}</p>}
+                <span className="mx-3 my-4 block h-px bg-border-dark" />
+                <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-wider text-muted-grey">Com o {AGENTE.nome}</p>
+                <ItemPainel icone={FileText} titulo="Notas simuladas" descricao={`${simulacoes.length} simulação(ões) guardada(s)`} onClick={() => setVista("notas")} />
+                <ItemPainel icone={Brain} titulo="Memória" descricao="O que o Dimy sabe de você" onClick={() => setVista("memoria")} />
+                <ItemPainel icone={Plug} titulo="Conectores" descricao="Gmail, Drive, Agenda e outros apps" onClick={executar(aoConectores)} />
               </div>
-              <button onClick={aoSair} title="Sair" aria-label="Sair" className="rounded-lg p-2 text-muted-grey hover:bg-raised hover:text-danger">
-                <LogOut size={17} />
+            ) : (
+              <div className="flex-1 overflow-y-auto px-3 pb-3">
+                <button onClick={() => setVista("menu")} className="flex items-center gap-2 px-3 pb-2 pt-4 text-xs font-semibold uppercase tracking-wider text-muted-grey hover:text-pure-white">
+                  <ArrowLeft size={14} /> {vista === "notas" ? "Notas simuladas" : "Memória"}
+                </button>
+                {vista === "notas" &&
+                  (simulacoes.length === 0 ? (
+                    <p className="px-3 py-2 text-sm text-muted-grey">As notas que você simular aparecem aqui.</p>
+                  ) : (
+                    simulacoes.map((s) => (
+                      <button key={s.id} onClick={executar(() => aoAbrirSimulacao(s))} className="block w-full rounded-xl px-3 py-2.5 text-left hover:bg-raised">
+                        <span className="block truncate text-sm">{s.nome_arquivo}</span>
+                        <span className="block font-mono text-[11px] text-muted-grey">
+                          retenção {brl(s.impacto_split_payment.retencao_imediata)} · {new Date(s.created_at).toLocaleDateString("pt-BR")}
+                        </span>
+                      </button>
+                    ))
+                  ))}
+                {vista === "memoria" &&
+                  (memorias.length === 0 ? (
+                    <p className="px-3 py-2 text-sm leading-6 text-muted-grey">
+                      O Dimy guarda sozinho o que você contar sobre o seu escritório e os seus clientes, para usar nas próximas conversas.
+                    </p>
+                  ) : (
+                    memorias.map((m) => (
+                      <div key={m.id} className="group flex items-start gap-2 rounded-xl px-3 py-2.5 text-sm text-[#d4d4d8] hover:bg-raised">
+                        <span className="flex-1 leading-5">{m.conteudo}</span>
+                        <button onClick={() => aoEsquecer(m.id)} aria-label="Esquecer" className="text-muted-grey opacity-0 hover:text-danger group-hover:opacity-100">
+                          <X size={14} />
+                        </button>
+                      </div>
+                    ))
+                  ))}
+              </div>
+            )}
+
+            <div className="space-y-1 border-t border-border-dark p-3">
+              <div className="flex items-center gap-3 px-3 py-2">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border-dark bg-obsidian font-mono text-[11px] font-semibold">
+                  {iniciais}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm">{email}</p>
+                  {escritorio && <p className="truncate text-xs text-muted-grey">{escritorio}</p>}
+                </div>
+              </div>
+              <button onClick={aoSair} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[#d4d4d8] hover:bg-raised hover:text-danger">
+                <LogOut size={17} /> Sair
               </button>
             </div>
           </aside>
