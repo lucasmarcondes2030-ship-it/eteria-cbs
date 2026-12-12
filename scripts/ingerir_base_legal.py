@@ -16,7 +16,8 @@ from backend.services.supabase_db import cliente_servico
 
 TAMANHO_TRECHO = 1800
 LOTE_EMBEDDINGS = 32
-INICIO_ARTIGO = re.compile(r"(?m)^\s*(Art\.\s*\d+[ºo°]?[-A-Z]*)")
+# Aceita o artigo em negrito do acervo ctresb/leis ("**Art. 1º**") e o texto puro do Planalto.
+INICIO_ARTIGO = re.compile(r"(?m)^\s*\**\s*(Art\.\s*\d+[ºo°]?(?:-[A-Z])?)")
 
 
 async def ler_arquivo(caminho: Path) -> str:
@@ -25,23 +26,34 @@ async def ler_arquivo(caminho: Path) -> str:
     return await transcrever_pdf(caminho.read_bytes())
 
 
-def dividir(texto: str) -> list[str]:
-    """Agrupa artigos inteiros até o tamanho do trecho; artigos longos são quebrados por parágrafo."""
+def dividir(texto: str) -> list[tuple[str, str | None]]:
+    """Trechos de até ~1.800 caracteres, cada um com o artigo de onde começa.
+
+    Artigos curtos são agrupados; artigos longos são quebrados por parágrafo, e o pedaço que
+    começa no meio de um artigo recebe "(continuação do Art. N)" para não perder o contexto.
+    """
     pontos = [m.start() for m in INICIO_ARTIGO.finditer(texto)] or [0]
     if pontos[0] != 0:
         pontos.insert(0, 0)
     blocos = [texto[a:b].strip() for a, b in zip(pontos, pontos[1:] + [len(texto)])]
 
-    trechos, atual = [], ""
+    trechos: list[tuple[str, str | None]] = []
+    atual, artigo_atual = "", None
     for bloco in filter(None, blocos):
+        achado = INICIO_ARTIGO.match(bloco)
+        artigo = achado.group(1) if achado else None
         partes = [bloco] if len(bloco) <= TAMANHO_TRECHO else bloco.split("\n\n")
-        for parte in partes:
+        for indice, parte in enumerate(partes):
             if atual and len(atual) + len(parte) > TAMANHO_TRECHO:
-                trechos.append(atual)
+                trechos.append((atual, artigo_atual))
                 atual = ""
+            if not atual:
+                artigo_atual = artigo
+                if indice > 0 and artigo:
+                    parte = f"(continuação do {artigo}) {parte}"
             atual = f"{atual}\n\n{parte}".strip()
     if atual:
-        trechos.append(atual)
+        trechos.append((atual, artigo_atual))
     return trechos
 
 
@@ -52,21 +64,26 @@ async def ingerir(pasta: Path) -> None:
         print(f"Nenhum arquivo .txt, .md ou .pdf em {pasta}")
         return
     for arquivo in arquivos:
-        trechos = dividir(await ler_arquivo(arquivo))
-        titulo = arquivo.stem.replace("_", " ")
-        tipo = "lei" if "lc" in arquivo.stem.lower() or "lei" in arquivo.stem.lower() else "nota_tecnica"
+        texto = await ler_arquivo(arquivo)
+        trechos = dividir(texto)
+        primeira = texto.lstrip().splitlines()[0] if texto.strip() else ""
+        titulo = primeira.lstrip("# ").strip() if primeira.startswith("#") else arquivo.stem.replace("_", " ")
+        # Recarregar um documento substitui a versão anterior em vez de duplicar.
+        await db.table("documentos_fiscais_rag").delete().eq("metadados->>arquivo", arquivo.name).execute()
+        nome = arquivo.stem.lower()
+        tipo = "constituicao" if nome.startswith(("cf", "ec")) else "lei" if nome.startswith(("lc", "lei")) else "nota_tecnica"
         for inicio in range(0, len(trechos), LOTE_EMBEDDINGS):
             lote = trechos[inicio : inicio + LOTE_EMBEDDINGS]
-            vetores = await gerar_embeddings(lote)
+            # O título vai junto no texto do vetor para a busca saber de qual lei é o trecho.
+            vetores = await gerar_embeddings([f"{titulo}\n\n{trecho}" for trecho, _ in lote])
             linhas = []
-            for trecho, vetor in zip(lote, vetores):
-                artigo = INICIO_ARTIGO.search(trecho)
+            for (trecho, artigo), vetor in zip(lote, vetores):
                 linhas.append(
                     {
                         "titulo": titulo,
                         "tipo_documento": tipo,
                         "conteudo": trecho,
-                        "metadados": {"arquivo": arquivo.name, "referencia": artigo.group(1) if artigo else None},
+                        "metadados": {"arquivo": arquivo.name, "referencia": artigo},
                         "embedding": vetor,
                     }
                 )

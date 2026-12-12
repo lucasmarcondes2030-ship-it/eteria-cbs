@@ -12,7 +12,7 @@ Navegador (Next.js estático, design system Eteria)
    │  HTTP + SSE, mesma origem
    ▼
 FastAPI (Python 3.12)  ── porta $PORT
-   ├── Claude (claude-opus-5-5) ── chat com ferramentas, em streaming
+   ├── Gemini (gemini-3.8-flash) ── chat do Dimy com ferramentas, em streaming
    ├── Gemini (gemini-3.8-flash) ── leitura da DANFE/NFS-e com saída estruturada (NotaFiscalSchema)
    ├── Gemini (gemini-3.5-flash-lite) ── sugestões de próxima pergunta
    ├── RAG (gemini-embedding-2, 1536 dimensões + Supabase pgvector) ── LC 214/2025 e notas técnicas
@@ -38,7 +38,7 @@ sozinha depois que a aba de login volta para `/conectado/`.
 | RLS `auth.uid() = tenant.id` | Tabela `membros_escritorio` | Um escritório tem vários contadores; o usuário não é o tenant. |
 | `order back by` e índice ivfflat | `order by` e índice HNSW | Erro de sintaxe; ivfflat criado em tabela vazia perde qualidade. |
 | Next.js com servidor próprio | Exportação estática servida pelo FastAPI | Um único serviço no Render, sem CORS. |
-| Mistral (OCR, chat e embeddings) | Claude no chat; Gemini na leitura, embeddings e sugestões | Decisão do produto. |
+| Mistral (OCR, chat e embeddings) | Só Gemini: chat, leitura de notas, embeddings e sugestões | Custo menor. |
 
 ## Configuração
 
@@ -51,13 +51,20 @@ sozinha depois que a aba de login volta para `/conectado/`.
 
 ### 2. Variáveis de ambiente
 
-Preencha o `.env` (já criado a partir do `.env.example`): `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `COMPOSIO_API_KEY`, `SUPABASE_URL`,
+Preencha o `.env` (já criado a partir do `.env.example`): `GEMINI_API_KEY`, `COMPOSIO_API_KEY`, `SUPABASE_URL`,
 `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` e `APP_BASE_URL` (URL pública do app; a Composio volta
 para `APP_BASE_URL/conectado/` depois do login).
 
 ### 3. Base legal (RAG)
 
-Coloque os textos em `base_legal/` (`.txt`, `.md` ou `.pdf`; PDF é transcrito pelo Gemini) e rode:
+Baixe a legislação da reforma (LC 214/2025 compilada do Planalto; EC 132/2023, LC 227/2026 e o
+Título VI da Constituição do acervo [ctresb/leis](https://github.com/ctresb/leis)):
+
+```bash
+python -m scripts.baixar_base_legal
+```
+
+Outros textos podem ser colocados em `base_legal/` (`.txt`, `.md` ou `.pdf`; PDF é transcrito pelo Gemini) e rode:
 
 ```bash
 python -m scripts.ingerir_base_legal base_legal/
@@ -118,8 +125,7 @@ Arquivos originais em `marca/`. O frontend usa `public/marca/eteria-logo.png` (l
 
 ## Limitações conhecidas
 
-- O histórico das conversas fica em memória do processo (6 horas) e não é cortado, para não invalidar o raciocínio
-  preservado do Claude. Reiniciar o serviço apaga as conversas;
+- O histórico das conversas fica em memória do processo (6 horas). Reiniciar o serviço apaga as conversas;
   as simulações e pareceres ficam no Supabase.
 - Sem classificação informada, cada item é calculado com tributação integral (CST 000, cClassTrib 000001).
   Itens com redução ou regime específico precisam da classificação correta para o valor ser exato.

@@ -18,8 +18,6 @@ services:
         value: https://piloto-cbs.tributos.gov.br/servico/calculadora-consumo/api/calculadora
       - key: RECEITA_CALC_HEALTH_URL
         value: https://piloto-cbs.tributos.gov.br/servico/calculadora-consumo/api/calculadora/dados-abertos/versao
-      - key: ANTHROPIC_API_KEY
-        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: COMPOSIO_API_KEY

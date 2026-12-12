@@ -10,7 +10,6 @@ CALCULADORA_ONLINE = "https://piloto-cbs.tributos.gov.br/servico/calculadora-con
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=(".env", ".env.local"), extra="ignore")
 
-    anthropic_api_key: str = ""
     gemini_api_key: str = ""
     composio_api_key: str = ""
     supabase_url: str = ""
@@ -26,9 +25,8 @@ class Settings(BaseSettings):
     app_base_url: str = "http://localhost:10000"
     environment: str = "development"
 
-    # Claude conversa e usa as ferramentas; Gemini lê notas, gera embeddings e sugestões.
-    modelo_chat: str = "claude-opus-5-5"
-    esforco_chat: str = "medium"
+    # Só Gemini: conversa com ferramentas, leitura de notas, embeddings e sugestões.
+    modelo_chat: str = "gemini-3.8-flash"
     modelo_extracao: str = "gemini-3.8-flash"
     modelo_rapido: str = "gemini-3.5-flash-lite"
     modelo_embed: str = "gemini-embedding-2"

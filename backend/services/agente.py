@@ -1,11 +1,11 @@
-"""Orquestrador do chat Eteria CBS: Claude com ferramentas locais e da Composio."""
+"""Orquestrador do chat Eteria CBS: Gemini com ferramentas locais e da Composio."""
 import json
 import time
 from dataclasses import dataclass, field
 from datetime import date
 from typing import AsyncIterator
 
-import anthropic
+from google.genai import types
 
 from backend.config import get_settings
 from backend.services import composio_tools, gemini, opencnpj, rag_fiscal, supabase_db
@@ -13,10 +13,7 @@ from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 
 MAX_RODADAS = 10
-MAX_TENTATIVAS_JSON = 2
 CONVERSA_EXPIRA_SEGUNDOS = 6 * 60 * 60
-# Recusas de segurança são repetidas automaticamente noutro modelo pelo servidor.
-BETAS = ["server-side-fallback-2026-07-01"]
 
 INSTRUCOES = """Você é o Dimy, agente do Eteria CBS na plataforma Eteria, para contadores e empresas que estão
 se preparando para a Reforma Tributária do consumo (CBS, IBS e Imposto Seletivo, LC 214/2025).
@@ -49,7 +46,6 @@ def _ferramenta(nome: str, descricao: str, propriedades: dict, obrigatorios: lis
         "name": nome,
         "description": descricao,
         "input_schema": {"type": "object", "properties": propriedades, "required": obrigatorios},
-        "eager_input_streaming": True,
     }
 
 
@@ -118,20 +114,35 @@ ROTULOS = {
 class Conversa:
     user_id: str
     tenant_id: str
-    historico: list[dict] = field(default_factory=list)
+    historico: list[types.Content] = field(default_factory=list)
     conexoes: composio_tools.ConexoesConversa | None = None
     atualizada_em: float = field(default_factory=time.time)
 
 
 _conversas: dict[str, Conversa] = {}
-_claude: anthropic.AsyncAnthropic | None = None
 
 
-def claude() -> anthropic.AsyncAnthropic:
-    global _claude
-    if _claude is None:
-        _claude = anthropic.AsyncAnthropic(api_key=get_settings().anthropic_api_key)
-    return _claude
+def _declaracoes(ferramentas: list[dict]) -> list[types.Tool]:
+    """Ferramentas no formato do Gemini, a partir do JSON Schema de cada uma."""
+    return [
+        types.Tool(
+            function_declarations=[
+                types.FunctionDeclaration(
+                    name=f["name"], description=f.get("description", ""), parameters_json_schema=f["input_schema"]
+                )
+                for f in ferramentas
+            ]
+        )
+    ]
+
+
+def _resposta_ferramenta(saida: str) -> dict:
+    """O Gemini recebe o resultado da ferramenta como objeto; as ferramentas devolvem JSON em texto."""
+    try:
+        dados = json.loads(saida)
+    except (TypeError, ValueError):
+        return {"resultado": saida}
+    return dados if isinstance(dados, dict) else {"resultado": dados}
 
 
 def _limpar_expiradas() -> None:
@@ -163,7 +174,7 @@ def _evento(nome: str, dados) -> str:
 
 
 def _entrada_valida(entrada, ferramenta: dict | None) -> bool:
-    """Com streaming antecipado o servidor não valida a entrada; conferimos os campos obrigatórios."""
+    """Confere os campos obrigatórios antes de executar a ferramenta."""
     if not isinstance(entrada, dict) or ferramenta is None:
         return False
     return all(chave in entrada for chave in ferramenta["input_schema"].get("required", []))
@@ -228,86 +239,68 @@ async def responder(
 
     ferramentas = FERRAMENTAS_LOCAIS + (conversa.conexoes.ferramentas if conversa.conexoes else [])
     por_nome = {f["name"]: f for f in ferramentas}
+    config = types.GenerateContentConfig(
+        system_instruction=INSTRUCOES,
+        tools=_declaracoes(ferramentas),
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+    )
     conteudo = mensagem if not simulacao_id else f"{mensagem}\n\n[simulacao_id em foco: {simulacao_id}]"
-    conversa.historico.append({"role": "user", "content": conteudo})
+    conversa.historico.append(types.Content(role="user", parts=[types.Part.from_text(text=conteudo)]))
 
     texto_final = ""
-    tentativas_json = 0
-    rodada = 0
-    while rodada < MAX_RODADAS:
+    for _ in range(MAX_RODADAS):
+        partes: list[types.Part] = []
         texto = ""
         try:
-            async with claude().beta.messages.stream(
-                model=settings.modelo_chat,
-                max_tokens=64000,
-                system=INSTRUCOES,
-                tools=ferramentas,
-                messages=conversa.historico,
-                output_config={"effort": settings.esforco_chat},
-                cache_control={"type": "ephemeral"},
-                betas=BETAS,
-                fallbacks="default",
-            ) as fluxo:
-                async for evento in fluxo:
-                    if evento.type == "text":
-                        texto += evento.text
-                        yield _evento("token", {"texto": evento.text})
-                resposta = await fluxo.get_final_message()
-            tentativas_json = 0
-        except ValueError:
-            # Entrada de ferramenta em JSON que o SDK não conseguiu ler: repete a rodada.
-            tentativas_json += 1
-            if tentativas_json > MAX_TENTATIVAS_JSON:
-                yield _evento("aviso", {"mensagem": "Não consegui concluir a ação. Tente reformular o pedido."})
-                break
-            continue
-        except anthropic.APIError as erro:
+            fluxo = await gemini.cliente().aio.models.generate_content_stream(
+                model=settings.modelo_chat, contents=conversa.historico, config=config
+            )
+            async for pedaco in fluxo:
+                candidato = pedaco.candidates[0] if pedaco.candidates else None
+                if not candidato or not candidato.content or not candidato.content.parts:
+                    continue
+                for parte in candidato.content.parts:
+                    # As partes voltam ao histórico como vieram (inclui as assinaturas de raciocínio).
+                    partes.append(parte)
+                    if parte.text and not parte.thought:
+                        texto += parte.text
+                        yield _evento("token", {"texto": parte.text})
+        except Exception as erro:
             yield _evento("aviso", {"mensagem": f"O assistente está indisponível agora ({erro.__class__.__name__})."})
             break
-        rodada += 1
 
-        conversa.historico.append({"role": "assistant", "content": resposta.content})
+        if not partes:
+            yield _evento("aviso", {"mensagem": "Não consegui responder a isso. Tente reformular a pergunta."})
+            break
+        conversa.historico.append(types.Content(role="model", parts=partes))
         texto_final += texto
 
-        if resposta.stop_reason == "pause_turn":
-            continue
-        chamadas = [b for b in resposta.content if b.type == "tool_use"]
-        if resposta.stop_reason in ("refusal", "max_tokens"):
-            if chamadas:
-                # Chamada interrompida não pode ficar sem resultado no histórico.
-                conversa.historico.pop()
-            aviso = (
-                "Não posso ajudar com esse pedido."
-                if resposta.stop_reason == "refusal"
-                else "A resposta ficou longa demais. Peça em partes menores."
-            )
-            yield _evento("aviso", {"mensagem": aviso})
-            break
+        chamadas = [parte.function_call for parte in partes if parte.function_call]
         if not chamadas:
             break
 
-        resultados = []
+        respostas = []
         for chamada in chamadas:
-            yield _evento("ferramenta", {"nome": chamada.name, "rotulo": ROTULOS.get(chamada.name, chamada.name)})
-            erro_ferramenta = False
+            nome = chamada.name or ""
+            args = dict(chamada.args or {})
+            yield _evento("ferramenta", {"nome": nome, "rotulo": ROTULOS.get(nome, nome)})
             try:
-                if not _entrada_valida(chamada.input, por_nome.get(chamada.name)):
+                if not _entrada_valida(args, por_nome.get(nome)):
                     raise ValueError("Entrada inválida ou incompleta para a ferramenta.")
-                if conversa.conexoes and chamada.name in conversa.conexoes.nomes:
-                    saida, apps = await composio_tools.executar(conversa.conexoes, chamada.name, chamada.input)
+                if conversa.conexoes and nome in conversa.conexoes.nomes:
+                    saida, apps = await composio_tools.executar(conversa.conexoes, nome, args)
                     for app in apps:
                         yield _evento("conectar", {"toolkit": app})
                 else:
-                    saida = await _executar_local(conversa, chamada.name, chamada.input, engine)
+                    saida = await _executar_local(conversa, nome, args, engine)
+                resposta = _resposta_ferramenta(saida)
             except (ErroCalculadora, ValueError, KeyError) as erro:
-                saida, erro_ferramenta = str(erro), True
+                resposta = {"erro": str(erro)}
             except Exception as erro:
-                saida, erro_ferramenta = f"Falha ao executar {chamada.name}: {erro}", True
-            resultados.append(
-                {"type": "tool_result", "tool_use_id": chamada.id, "content": saida, "is_error": erro_ferramenta}
-            )
-        # Todos os resultados vão numa única mensagem, como a API espera.
-        conversa.historico.append({"role": "user", "content": resultados})
+                resposta = {"erro": f"Falha ao executar {nome}: {erro}"}
+            respostas.append(types.Part.from_function_response(name=nome, response=resposta))
+        # Todas as respostas da rodada vão juntas, como o Gemini espera.
+        conversa.historico.append(types.Content(role="tool", parts=respostas))
     else:
         aviso = "\n\nParei aqui porque a tarefa exigiu etapas demais. Pode me dizer como continuar?"
         yield _evento("token", {"texto": aviso})

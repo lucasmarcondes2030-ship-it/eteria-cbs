@@ -46,14 +46,13 @@ class ConexoesConversa:
         return {f["name"] for f in self.ferramentas}
 
 
-def _para_anthropic(ferramenta: dict) -> dict:
-    """A sessão entrega o formato de function calling da OpenAI; o Claude usa input_schema."""
+def _neutra(ferramenta: dict) -> dict:
+    """A sessão entrega o formato de function calling da OpenAI; o agente usa nome, descrição e JSON Schema."""
     funcao = ferramenta["function"]
     return {
         "name": funcao["name"],
         "description": funcao.get("description", ""),
         "input_schema": funcao.get("parameters") or {"type": "object", "properties": {}},
-        "eager_input_streaming": True,
     }
 
 
@@ -66,7 +65,7 @@ async def abrir_conexoes(user_id: str) -> ConexoesConversa:
         manage_connections={"enable": True, "callback_url": f"{settings.app_base_url}/conectado/"},
     )
     ferramentas = await sessao.tools()
-    return ConexoesConversa(sessao=sessao, ferramentas=[_para_anthropic(f) for f in ferramentas])
+    return ConexoesConversa(sessao=sessao, ferramentas=[_neutra(f) for f in ferramentas])
 
 
 async def executar(conexoes: ConexoesConversa, nome: str, argumentos: dict) -> tuple[str, list[str]]:
