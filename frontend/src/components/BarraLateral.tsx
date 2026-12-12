@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowLeft, Brain, FileText, LogOut, PanelLeftClose, PanelLeftOpen, Plug, Sparkles, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Brain, FileText, LogOut, PanelLeftClose, PanelLeftOpen, Plug, Sparkles, StickyNote, X, type LucideIcon } from "lucide-react";
 import { brl } from "@/lib/api";
 import { AGENTE } from "./AvatarAgente";
+import { QuadroPostits, type Postit } from "./QuadroPostits";
 
 export type Memoria = { id: string; conteudo: string };
 export type SimulacaoResumo = {
@@ -12,7 +13,7 @@ export type SimulacaoResumo = {
   created_at: string;
   impacto_split_payment: { retencao_imediata: number; valor_faturado: number };
 };
-type Vista = "menu" | "notas" | "memoria";
+type Vista = "menu" | "notas" | "memoria" | "postits";
 
 function Dica({ texto }: { texto: string }) {
   return (
@@ -87,6 +88,8 @@ export function BarraLateral({
   escritorio,
   simulacoes,
   memorias,
+  postits,
+  setPostits,
   aoSimular,
   aoConectores,
   aoAbrirSimulacao,
@@ -98,6 +101,8 @@ export function BarraLateral({
   escritorio: string | null;
   simulacoes: SimulacaoResumo[];
   memorias: Memoria[];
+  postits: Postit[];
+  setPostits: (f: (l: Postit[]) => Postit[]) => void;
   aoSimular: () => void;
   aoConectores: () => void;
   aoAbrirSimulacao: (s: SimulacaoResumo) => void;
@@ -141,6 +146,7 @@ export function BarraLateral({
           </button>
           <IconeRail icone={Sparkles} rotulo="Simular nota fiscal" onClick={aoSimular} destaque />
           <span className="my-1 h-px w-8 bg-border-dark" />
+          <IconeRail icone={StickyNote} rotulo="Post-its" onClick={() => abrir("postits")} />
           <IconeRail icone={FileText} rotulo="Notas simuladas" onClick={() => abrir("notas")} />
           <IconeRail icone={Brain} rotulo="O que o Dimy lembra" onClick={() => abrir("memoria")} />
           <IconeRail icone={Plug} rotulo="Conectores" onClick={aoConectores} />
@@ -168,6 +174,7 @@ export function BarraLateral({
 
                 <span className="mx-3 my-4 block h-px bg-border-dark" />
                 <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-wider text-muted-grey">Com o {AGENTE.nome}</p>
+                <ItemPainel icone={StickyNote} titulo="Post-its" descricao={postits.length ? `${postits.length} no quadro` : "Lembretes, prazos e pendências"} onClick={() => setVista("postits")} />
                 <ItemPainel icone={FileText} titulo="Notas simuladas" descricao={`${simulacoes.length} simulação(ões) guardada(s)`} onClick={() => setVista("notas")} />
                 <ItemPainel icone={Brain} titulo="Memória" descricao="O que o Dimy sabe de você" onClick={() => setVista("memoria")} />
                 <ItemPainel icone={Plug} titulo="Conectores" descricao="Gmail, Drive, Agenda e outros apps" onClick={executar(aoConectores)} />
@@ -175,7 +182,7 @@ export function BarraLateral({
             ) : (
               <div className="flex-1 overflow-y-auto px-3 pb-3">
                 <button onClick={() => setVista("menu")} className="flex items-center gap-2 px-3 pb-2 pt-4 text-xs font-semibold uppercase tracking-wider text-muted-grey hover:text-pure-white">
-                  <ArrowLeft size={14} /> {vista === "notas" ? "Notas simuladas" : "Memória"}
+                  <ArrowLeft size={14} /> {vista === "notas" ? "Notas simuladas" : vista === "postits" ? "Post-its" : "Memória"}
                 </button>
                 {vista === "notas" &&
                   (simulacoes.length === 0 ? (
@@ -190,6 +197,7 @@ export function BarraLateral({
                       </button>
                     ))
                   ))}
+                {vista === "postits" && <QuadroPostits postits={postits} setPostits={setPostits} />}
                 {vista === "memoria" &&
                   (memorias.length === 0 ? (
                     <p className="px-3 py-2 text-sm leading-6 text-muted-grey">

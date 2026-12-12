@@ -245,13 +245,37 @@ grant select, insert, update, delete on public.conversas, public.mensagens_conve
 grant usage, select on all sequences in schema public to service_role;
 grant select on public.conversas, public.mensagens_conversa, public.memorias_usuario to authenticated;
 
--- 9. Conferência: deve listar 9 tabelas, 2 funções, vector(1536) e o bucket --------------
+-- 5. Post-its: anotações que o Dimy ou o contador colam no quadro, à vista e editáveis.
+create table if not exists public.postits (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references auth.users(id) on delete cascade,
+    tenant_id uuid not null references public.tenants_contabeis(id) on delete cascade,
+    texto text not null check (length(texto) between 1 and 500),
+    cor text not null default 'amarelo'
+        check (cor in ('amarelo', 'rosa', 'azul', 'verde', 'laranja', 'roxo')),
+    autor text not null default 'usuario' check (autor in ('usuario', 'dimy')),
+    created_at timestamptz not null default now(),
+    atualizado_em timestamptz not null default now()
+);
+create index if not exists idx_postits_usuario on public.postits(user_id, created_at desc);
+
+alter table public.postits enable row level security;
+
+drop policy if exists "Usuario le os proprios postits" on public.postits;
+create policy "Usuario le os proprios postits"
+    on public.postits for select to authenticated
+    using (user_id = (select auth.uid()));
+
+grant select, insert, update, delete on public.postits to service_role;
+grant select on public.postits to authenticated;
+
+-- 9. Conferência: deve listar 10 tabelas, 2 funções, vector(1536) e o bucket --------------
 select 'tabela' as tipo, table_name as nome
 from information_schema.tables
 where table_schema = 'public'
   and table_name in ('tenants_contabeis', 'membros_escritorio', 'simulacoes_fiscais',
                      'documentos_fiscais_rag', 'leads_eteria_cbs', 'empresas_cnpj',
-                     'conversas', 'mensagens_conversa', 'memorias_usuario')
+                     'conversas', 'mensagens_conversa', 'memorias_usuario', 'postits')
 union all
 select 'funcao', proname from pg_proc where proname in ('meus_tenants', 'match_documentos_fiscais')
 union all

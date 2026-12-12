@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
+from pydantic import BaseModel, Field
 import logging
 import os
 
@@ -233,6 +234,36 @@ async def memorias(usuario: Usuario = Depends(usuario_com_escritorio)):
 @app.delete("/api/memorias/{memoria_id}", status_code=204)
 async def apagar_memoria(memoria_id: str, usuario: Usuario = Depends(usuario_com_escritorio)):
     await agente.apagar_memoria(usuario.id, memoria_id)
+
+
+class PostitEntrada(BaseModel):
+    texto: str | None = Field(default=None, max_length=500)
+    cor: str | None = None
+
+
+@app.get("/api/postits")
+async def postits(usuario: Usuario = Depends(usuario_com_escritorio)):
+    return await supabase_db.listar_postits(usuario.id)
+
+
+@app.post("/api/postits", status_code=201)
+async def colar_postit(dados: PostitEntrada, usuario: Usuario = Depends(usuario_com_escritorio)):
+    if not (dados.texto or "").strip():
+        raise HTTPException(422, "Escreva algo no post-it.")
+    return await supabase_db.criar_postit(usuario.id, usuario.tenant_id, dados.texto, dados.cor or "amarelo")
+
+
+@app.patch("/api/postits/{postit_id}")
+async def editar_postit(postit_id: str, dados: PostitEntrada, usuario: Usuario = Depends(usuario_com_escritorio)):
+    postit = await supabase_db.atualizar_postit(usuario.id, postit_id, dados.texto, dados.cor)
+    if not postit:
+        raise HTTPException(404, "Post-it não encontrado.")
+    return postit
+
+
+@app.delete("/api/postits/{postit_id}", status_code=204)
+async def apagar_postit(postit_id: str, usuario: Usuario = Depends(usuario_com_escritorio)):
+    await supabase_db.apagar_postit(usuario.id, postit_id)
 
 
 @app.post("/api/chat")

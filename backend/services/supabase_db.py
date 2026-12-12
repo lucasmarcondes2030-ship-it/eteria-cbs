@@ -273,3 +273,52 @@ async def mensagens_da_conversa(user_id: str, conversa_id: str) -> list[dict] | 
 async def apagar_conversa(user_id: str, conversa_id: str) -> None:
     db = await cliente_servico()
     await db.table("conversas").delete().eq("id", conversa_id).eq("user_id", user_id).execute()
+
+
+CORES_POSTIT = ("amarelo", "rosa", "azul", "verde", "laranja", "roxo")
+
+
+async def listar_postits(user_id: str, limite: int = 60) -> list[dict]:
+    db = await cliente_servico()
+    resposta = await (
+        db.table("postits")
+        .select("id, texto, cor, autor, created_at, atualizado_em")
+        .eq("user_id", user_id)
+        .order("created_at", desc=True)
+        .limit(limite)
+        .execute()
+    )
+    return resposta.data or []
+
+
+async def criar_postit(user_id: str, tenant_id: str, texto: str, cor: str = "amarelo", autor: str = "usuario") -> dict:
+    db = await cliente_servico()
+    linha = {
+        "user_id": user_id,
+        "tenant_id": tenant_id,
+        "texto": texto.strip()[:500],
+        "cor": cor if cor in CORES_POSTIT else "amarelo",
+        "autor": autor,
+    }
+    resposta = await db.table("postits").insert(linha).execute()
+    return resposta.data[0]
+
+
+async def atualizar_postit(user_id: str, postit_id: str, texto: str | None = None, cor: str | None = None) -> dict | None:
+    mudancas: dict = {}
+    if texto and texto.strip():
+        mudancas["texto"] = texto.strip()[:500]
+    if cor in CORES_POSTIT:
+        mudancas["cor"] = cor
+    if not mudancas:
+        return None
+    mudancas["atualizado_em"] = datetime.now(timezone.utc).isoformat()
+    db = await cliente_servico()
+    resposta = await db.table("postits").update(mudancas).eq("id", postit_id).eq("user_id", user_id).execute()
+    return (resposta.data or [None])[0]
+
+
+async def apagar_postit(user_id: str, postit_id: str) -> bool:
+    db = await cliente_servico()
+    resposta = await db.table("postits").delete().eq("id", postit_id).eq("user_id", user_id).execute()
+    return bool(resposta.data)
