@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from fastapi import Depends, Header, HTTPException
 from supabase import AsyncClient, acreate_client
+from supabase_auth.errors import AuthApiError
 
 from backend.config import get_settings
 
@@ -70,6 +71,56 @@ async def criar_escritorio(usuario: Usuario, nome: str, cnpj: str) -> str:
         {"tenant_id": tenant_id, "user_id": usuario.id, "papel": "administrador"}
     ).execute()
     return tenant_id
+
+
+class EmailJaCadastrado(Exception):
+    pass
+
+
+async def cadastrar_lead(dados) -> None:
+    """Cria o usuário já confirmado (e-mail e senha), o escritório e o lead na tabela auxiliar."""
+    db = await cliente_servico()
+    try:
+        criado = await db.auth.admin.create_user(
+            {
+                "email": dados.email,
+                "password": dados.senha,
+                "email_confirm": True,
+                "user_metadata": {"nome": dados.nome, "whatsapp": dados.whatsapp, "perfil": dados.perfil},
+            }
+        )
+    except AuthApiError as erro:
+        if erro.code in ("email_exists", "user_already_exists"):
+            raise EmailJaCadastrado() from erro
+        raise
+    user_id = criado.user.id
+
+    try:
+        tenant = await db.table("tenants_contabeis").insert(
+            {"nome_escritorio": dados.empresa, "cnpj": dados.cnpj or None}
+        ).execute()
+        tenant_id = tenant.data[0]["id"]
+        await db.table("membros_escritorio").insert(
+            {"tenant_id": tenant_id, "user_id": user_id, "papel": "administrador"}
+        ).execute()
+    except Exception:
+        # Sem escritório a conta não serve; remove para a pessoa poder tentar de novo.
+        await db.auth.admin.delete_user(user_id)
+        raise
+    await db.table("leads_eteria_cbs").insert(
+        {
+            "nome": dados.nome,
+            "email": dados.email,
+            "whatsapp": dados.whatsapp,
+            "empresa": dados.empresa,
+            "cnpj": dados.cnpj or None,
+            "perfil": dados.perfil,
+            "aceite_contato": dados.aceite_contato,
+            "origem": dados.origem,
+            "user_id": user_id,
+            "tenant_id": tenant_id,
+        }
+    ).execute()
 
 
 async def salvar_simulacao(tenant_id: str, nome_arquivo: str, ocr: dict, receita: dict, split: dict) -> str:

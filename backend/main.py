@@ -9,7 +9,13 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.config import get_settings
-from backend.schemas.chat_schema import AcessoRequest, AtivosRequest, ChatRequest, EscritorioRequest
+from backend.schemas.chat_schema import (
+    AcessoRequest,
+    AtivosRequest,
+    CadastroRequest,
+    ChatRequest,
+    EscritorioRequest,
+)
 from backend.schemas.fiscal_schema import SimulacaoRequest, SimulacaoResponse
 from backend.services import agente, composio_tools, gemini, supabase_db
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
@@ -49,6 +55,24 @@ async def config_publica():
     """Valores públicos que o frontend estático precisa para o login."""
     s = get_settings()
     return {"supabase_url": s.supabase_url, "supabase_anon_key": s.supabase_anon_key}
+
+
+@app.post("/api/cadastro", status_code=201)
+async def cadastro(dados: CadastroRequest):
+    """Formulário de captação: cria a conta com e-mail e senha e guarda o lead."""
+    if dados.site:
+        raise HTTPException(400, "Cadastro recusado.")
+    if dados.cnpj:
+        dados.cnpj = re.sub(r"\D", "", dados.cnpj)
+        if len(dados.cnpj) != 14:
+            raise HTTPException(422, "CNPJ deve ter 14 dígitos.")
+    dados.whatsapp = re.sub(r"\D", "", dados.whatsapp)
+    dados.origem = {k[:40]: str(v)[:300] for k, v in list(dados.origem.items())[:15]}
+    try:
+        await supabase_db.cadastrar_lead(dados)
+    except supabase_db.EmailJaCadastrado as erro:
+        raise HTTPException(409, "Já existe uma conta com este e-mail. Entre com sua senha.") from erro
+    return {"status": "criado"}
 
 
 @app.get("/api/me")

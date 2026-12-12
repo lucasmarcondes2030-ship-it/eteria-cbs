@@ -1,97 +1,284 @@
 "use client";
 
 import { useState } from "react";
-import { getSupabase } from "@/lib/api";
+import { Loader2 } from "lucide-react";
+import { api, getSupabase } from "@/lib/api";
 import { Logo } from "./Logo";
 
+type Aba = "cadastro" | "entrar" | "recuperar";
+
+const PERFIS = [
+  { valor: "contador", rotulo: "Contador ou escritório" },
+  { valor: "empresario", rotulo: "Empresário" },
+  { valor: "outro", rotulo: "Outro" },
+] as const;
+
+/** Parâmetros UTM e origem do acesso, guardados junto do lead. */
+function origemDoAcesso(): Record<string, string> {
+  const origem: Record<string, string> = {};
+  const params = new URLSearchParams(window.location.search);
+  params.forEach((valor, chave) => {
+    if (chave.startsWith("utm_") || ["ref", "gclid", "fbclid"].includes(chave)) origem[chave] = valor;
+  });
+  if (document.referrer) origem.referencia = document.referrer;
+  origem.pagina = window.location.pathname;
+  return origem;
+}
+
+const mascaraWhatsapp = (v: string) => {
+  const d = v.replace(/\D/g, "").slice(0, 11);
+  if (d.length <= 2) return d;
+  if (d.length <= 7) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+};
+
+function Campo({
+  rotulo,
+  opcional,
+  children,
+}: {
+  rotulo: string;
+  opcional?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block text-xs text-muted-grey">
+        {rotulo} {opcional && <span className="text-[#52525b]">(opcional)</span>}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+const estiloCampo =
+  "h-11 w-full rounded-md border border-border-dark bg-surface px-4 outline-none transition placeholder:text-[#52525b] focus:border-electric-purple";
+
 export function LoginScreen() {
-  const [email, setEmail] = useState("");
-  const [codigo, setCodigo] = useState("");
-  const [etapa, setEtapa] = useState<"email" | "codigo">("email");
+  const [aba, setAba] = useState<Aba>("cadastro");
+  const [form, setForm] = useState({
+    nome: "",
+    email: "",
+    whatsapp: "",
+    empresa: "",
+    cnpj: "",
+    perfil: "contador",
+    senha: "",
+    aceite_contato: true,
+    site: "",
+  });
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
 
-  async function pedirCodigo(e: React.FormEvent) {
+  const alterar = (campo: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    setForm((f) => ({
+      ...f,
+      [campo]: campo === "whatsapp" ? mascaraWhatsapp(e.target.value) : e.target.value,
+    }));
+
+  function trocar(nova: Aba) {
+    setAba(nova);
+    setErro(null);
+    setAviso(null);
+  }
+
+  async function entrarComSenha(email: string, senha: string) {
+    const sb = await getSupabase();
+    const { error } = await sb.auth.signInWithPassword({ email, password: senha });
+    if (error) throw new Error("E-mail ou senha incorretos.");
+  }
+
+  async function cadastrar(e: React.FormEvent) {
+    e.preventDefault();
+    setErro(null);
+    setCarregando(true);
+    try {
+      await api("/api/cadastro", {
+        method: "POST",
+        body: JSON.stringify({ ...form, cnpj: form.cnpj || null, origem: origemDoAcesso() }),
+      });
+      await entrarComSenha(form.email, form.senha);
+    } catch (err) {
+      setErro((err as Error).message);
+      if ((err as Error).message.startsWith("Já existe uma conta")) setAba("entrar");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  async function entrar(e: React.FormEvent) {
+    e.preventDefault();
+    setErro(null);
+    setCarregando(true);
+    try {
+      await entrarComSenha(form.email, form.senha);
+    } catch (err) {
+      setErro((err as Error).message);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  async function recuperar(e: React.FormEvent) {
     e.preventDefault();
     setErro(null);
     setCarregando(true);
     const sb = await getSupabase();
-    const { error } = await sb.auth.signInWithOtp({
-      email,
-      options: { emailRedirectTo: window.location.origin },
-    });
+    const { error } = await sb.auth.resetPasswordForEmail(form.email, { redirectTo: window.location.origin });
     setCarregando(false);
     if (error) return setErro(error.message);
-    setEtapa("codigo");
+    setAviso("Se houver uma conta com este e-mail, você vai receber um link para criar uma nova senha.");
   }
 
-  async function confirmarCodigo(e: React.FormEvent) {
-    e.preventDefault();
-    setErro(null);
-    setCarregando(true);
-    const sb = await getSupabase();
-    const { error } = await sb.auth.verifyOtp({ email, token: codigo.trim(), type: "email" });
-    setCarregando(false);
-    if (error) setErro("Código inválido ou expirado.");
-  }
+  const botao = (texto: string) => (
+    <button
+      disabled={carregando}
+      className="flex h-11 w-full items-center justify-center gap-2 rounded-md bg-core-blue font-semibold transition hover:brightness-110 disabled:opacity-60"
+    >
+      {carregando && <Loader2 size={16} className="animate-spin" />}
+      {texto}
+    </button>
+  );
 
   return (
-    <main className="grid min-h-dvh lg:grid-cols-[minmax(420px,5fr)_7fr]">
-      <section className="flex flex-col justify-between px-6 py-10 sm:px-14">
-        <Logo tamanho={36} />
-        <div className="w-full max-w-[420px]">
-          <h1 className="mb-8 text-[40px] font-bold leading-tight tracking-tight">
-            Entrar no Eteria CBS<span className="text-signal-orange">.</span>
+    <main className="grid min-h-dvh lg:grid-cols-[minmax(460px,5fr)_7fr]">
+      <section className="flex flex-col gap-10 px-6 py-8 sm:px-14">
+        <Logo tamanho={32} />
+
+        <div className="w-full max-w-[460px] lg:my-auto">
+          <h1 className="text-[34px] font-bold leading-tight tracking-tight">
+            {aba === "cadastro" ? "Teste o Eteria CBS grátis" : aba === "entrar" ? "Entrar no Eteria CBS" : "Recuperar a senha"}
+            <span className="text-signal-orange">.</span>
           </h1>
-          {etapa === "email" ? (
-            <form onSubmit={pedirCodigo} className="space-y-4">
-              <label className="block text-xs text-muted-grey" htmlFor="email">
-                E-mail
+          <p className="mt-2 text-muted-grey">
+            {aba === "cadastro"
+              ? "Crie sua conta em um minuto e simule o impacto da reforma nas suas notas."
+              : aba === "entrar"
+                ? "Use o e-mail e a senha do seu cadastro."
+                : "Informe o e-mail do cadastro."}
+          </p>
+
+          {aba !== "recuperar" && (
+            <div className="mt-6 grid grid-cols-2 rounded-lg border border-border-dark bg-surface p-1 text-sm">
+              {(["cadastro", "entrar"] as const).map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  onClick={() => trocar(a)}
+                  className={`h-9 rounded-md font-medium transition ${
+                    aba === a ? "bg-raised text-pure-white" : "text-muted-grey hover:text-pure-white"
+                  }`}
+                >
+                  {a === "cadastro" ? "Criar conta" : "Já tenho conta"}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {aba === "cadastro" && (
+            <form onSubmit={cadastrar} className="mt-6 space-y-4">
+              <Campo rotulo="Nome">
+                <input required autoComplete="name" value={form.nome} onChange={alterar("nome")} className={estiloCampo} />
+              </Campo>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Campo rotulo="E-mail">
+                  <input required type="email" autoComplete="email" value={form.email} onChange={alterar("email")} className={estiloCampo} />
+                </Campo>
+                <Campo rotulo="WhatsApp">
+                  <input
+                    required
+                    inputMode="tel"
+                    autoComplete="tel"
+                    placeholder="(11) 99999-9999"
+                    value={form.whatsapp}
+                    onChange={alterar("whatsapp")}
+                    className={estiloCampo}
+                  />
+                </Campo>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Campo rotulo="Empresa ou escritório">
+                  <input required autoComplete="organization" value={form.empresa} onChange={alterar("empresa")} className={estiloCampo} />
+                </Campo>
+                <Campo rotulo="CNPJ" opcional>
+                  <input inputMode="numeric" placeholder="00.000.000/0000-00" value={form.cnpj} onChange={alterar("cnpj")} className={estiloCampo} />
+                </Campo>
+              </div>
+              <Campo rotulo="Você é">
+                <select value={form.perfil} onChange={alterar("perfil")} className={estiloCampo}>
+                  {PERFIS.map((p) => (
+                    <option key={p.valor} value={p.valor}>
+                      {p.rotulo}
+                    </option>
+                  ))}
+                </select>
+              </Campo>
+              <Campo rotulo="Crie uma senha">
+                <input
+                  required
+                  type="password"
+                  minLength={8}
+                  autoComplete="new-password"
+                  placeholder="Mínimo de 8 caracteres"
+                  value={form.senha}
+                  onChange={alterar("senha")}
+                  className={estiloCampo}
+                />
+              </Campo>
+              {/* Armadilha para robôs: escondida de pessoas e leitores de tela. */}
+              <input
+                tabIndex={-1}
+                aria-hidden
+                autoComplete="off"
+                value={form.site}
+                onChange={alterar("site")}
+                className="absolute -left-[9999px] h-0 w-0 opacity-0"
+              />
+              <label className="flex items-start gap-2 text-xs text-muted-grey">
+                <input
+                  type="checkbox"
+                  checked={form.aceite_contato}
+                  onChange={(e) => setForm((f) => ({ ...f, aceite_contato: e.target.checked }))}
+                  className="mt-0.5 accent-[#0066ff]"
+                />
+                Aceito receber conteúdos e contato da Eteria por e-mail e WhatsApp. Você pode cancelar quando quiser.
               </label>
-              <input
-                id="email"
-                type="email"
-                required
-                autoFocus
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="h-12 w-full rounded-md border border-border-dark bg-surface px-4 outline-none transition focus:border-electric-purple"
-              />
-              <button
-                disabled={carregando}
-                className="h-11 w-full rounded-md bg-core-blue font-semibold transition hover:brightness-110 disabled:opacity-50"
-              >
-                {carregando ? "Enviando..." : "Receber o código"}
-              </button>
+              {botao("Criar conta e começar")}
             </form>
-          ) : (
-            <form onSubmit={confirmarCodigo} className="space-y-4">
-              <p className="text-sm text-muted-grey">
-                Enviamos um código para <span className="text-pure-white">{email}</span>. Você também pode
-                clicar no link do e-mail.
-              </p>
-              <input
-                inputMode="numeric"
-                autoFocus
-                required
-                value={codigo}
-                onChange={(e) => setCodigo(e.target.value)}
-                placeholder="Código de acesso"
-                className="h-12 w-full rounded-md border border-border-dark bg-surface px-4 font-mono tracking-[0.3em] outline-none focus:border-electric-purple"
-              />
-              <button
-                disabled={carregando}
-                className="h-11 w-full rounded-md bg-core-blue font-semibold transition hover:brightness-110 disabled:opacity-50"
-              >
-                {carregando ? "Confirmando..." : "Entrar"}
-              </button>
-              <button type="button" onClick={() => setEtapa("email")} className="text-xs text-muted-grey hover:text-pure-white">
-                Usar outro e-mail
+          )}
+
+          {aba === "entrar" && (
+            <form onSubmit={entrar} className="mt-6 space-y-4">
+              <Campo rotulo="E-mail">
+                <input required type="email" autoComplete="email" value={form.email} onChange={alterar("email")} className={estiloCampo} />
+              </Campo>
+              <Campo rotulo="Senha">
+                <input required type="password" autoComplete="current-password" value={form.senha} onChange={alterar("senha")} className={estiloCampo} />
+              </Campo>
+              {botao("Entrar")}
+              <button type="button" onClick={() => trocar("recuperar")} className="text-xs text-muted-grey hover:text-pure-white">
+                Esqueci a senha
               </button>
             </form>
           )}
+
+          {aba === "recuperar" && (
+            <form onSubmit={recuperar} className="mt-6 space-y-4">
+              <Campo rotulo="E-mail">
+                <input required type="email" autoComplete="email" value={form.email} onChange={alterar("email")} className={estiloCampo} />
+              </Campo>
+              {botao("Enviar link")}
+              <button type="button" onClick={() => trocar("entrar")} className="text-xs text-muted-grey hover:text-pure-white">
+                Voltar para entrar
+              </button>
+            </form>
+          )}
+
           {erro && <p className="mt-4 text-sm text-danger">{erro}</p>}
+          {aviso && <p className="mt-4 text-sm text-success">{aviso}</p>}
         </div>
+
         <p className="text-xs text-muted-grey">EterIA · Business OS</p>
       </section>
 
