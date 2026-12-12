@@ -218,12 +218,12 @@ async def apagar_conversa(conversa_id: str, usuario: Usuario = Depends(usuario_c
 
 @app.get("/api/memorias")
 async def memorias(usuario: Usuario = Depends(usuario_com_escritorio)):
-    return await supabase_db.listar_memorias(usuario.id)
+    return await agente.listar_memorias(usuario.id)
 
 
 @app.delete("/api/memorias/{memoria_id}", status_code=204)
 async def apagar_memoria(memoria_id: str, usuario: Usuario = Depends(usuario_com_escritorio)):
-    await supabase_db.apagar_memoria(usuario.id, memoria_id)
+    await agente.apagar_memoria(usuario.id, memoria_id)
 
 
 @app.post("/api/chat")

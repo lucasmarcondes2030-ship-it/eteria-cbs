@@ -76,37 +76,6 @@ async def gerar_embeddings(textos: list[str]) -> list[list[float]]:
     return [e.values for e in resposta.embeddings]
 
 
-async def extrair_memorias(pergunta: str, resposta: str, ja_sabidos: list[str]) -> list[str]:
-    """Fatos duradouros sobre o contador e os clientes dele, ditos nesta troca e ainda não guardados."""
-    if len(pergunta.strip()) < 12:
-        return []
-    conhecidos = "\n".join(f"- {f}" for f in ja_sabidos) or "(nada ainda)"
-    try:
-        r = await cliente().aio.models.generate_content(
-            model=get_settings().modelo_rapido,
-            contents=(
-                f"Já guardado:\n{conhecidos}\n\nMensagem do contador: {pergunta[:2000]}\n\n"
-                f"Resposta do assistente: {resposta[:2000]}"
-            ),
-            config=types.GenerateContentConfig(
-                system_instruction=(
-                    "Você mantém a memória de longo prazo de um assistente de reforma tributária. Extraia só fatos "
-                    "duradouros que o CONTADOR disse sobre si, o escritório ou os clientes: regime tributário, CNPJ, "
-                    "ramo de atuação, estado ou município, porte, sistemas que usa, preferências de resposta. "
-                    "Ignore perguntas, assuntos do momento, números de simulações e tudo que já está guardado. "
-                    "Nunca guarde senhas, chaves ou dados de cartão. Cada fato em uma frase curta, em português. "
-                    "Se não houver nada novo, devolva lista vazia."
-                ),
-                response_mime_type="application/json",
-                response_json_schema={"type": "array", "items": {"type": "string"}, "maxItems": 3},
-            ),
-        )
-        itens = json.loads(r.text or "[]")
-        return [f.strip() for f in itens if isinstance(f, str) and 3 <= len(f.strip()) <= 300][:3]
-    except Exception:
-        return []
-
-
 async def sugerir_perguntas(pergunta: str, resposta: str) -> list[str]:
     """Três próximas perguntas curtas, para manter o contador engajado na conversa."""
     try:

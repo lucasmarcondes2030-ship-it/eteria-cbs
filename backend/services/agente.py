@@ -1,14 +1,23 @@
-"""Orquestrador do chat Eteria CBS: Gemini com ferramentas locais e da Composio."""
-import asyncio
+"""Dimy, o agente do Eteria CBS, construído com o Agno sobre o Gemini.
+
+O Agno cuida do histórico da conversa, da memória de cada contador e das chamadas ao modelo;
+este módulo define as ferramentas, envia à tela o que o Dimy está fazendo e grava a conversa.
+"""
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import date
 from typing import AsyncIterator
 
-from google.genai import errors as genai_errors
-from google.genai import types
+from agno.agent import Agent
+from agno.db.postgres import AsyncPostgresDb
+from agno.db.sqlite import AsyncSqliteDb
+from agno.memory import MemoryManager
+from agno.models.google import Gemini
+from agno.run.agent import RunEvent
+from agno.tools.function import Function
 
 from backend.config import get_settings
 from backend.services import acervo_leis, composio_tools, gemini, opencnpj, rag_fiscal, supabase_db
@@ -16,7 +25,8 @@ from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 
 log = logging.getLogger(__name__)
-MAX_RODADAS = 10
+# Limite de chamadas de ferramenta por pergunta, para uma tarefa não rodar sem fim.
+MAX_CHAMADAS = 12
 CONVERSA_EXPIRA_SEGUNDOS = 6 * 60 * 60
 
 INSTRUCOES = """Você é o Dimy, agente do Eteria CBS na plataforma Eteria, para contadores e empresas que estão
@@ -110,15 +120,6 @@ FERRAMENTAS_LOCAIS = [
         ["tipo"],
     ),
     _ferramenta(
-        "lembrar",
-        "Guarda um fato duradouro sobre o contador ou os clientes dele para usar nas próximas conversas "
-        "(por exemplo: regime tributário, CNPJs dos clientes, ramo de atuação, preferências de resposta). "
-        "Use quando ele pedir explicitamente para lembrar algo. Fatos ditos de passagem já são guardados "
-        "automaticamente depois da resposta. Não guarde senhas.",
-        {"fato": {"type": "string", "description": "O fato em uma frase curta"}},
-        ["fato"],
-    ),
-    _ferramenta(
         "salvar_parecer",
         "Salva o parecer executivo em Markdown junto da simulação, para consulta e envio.",
         {"simulacao_id": {"type": "string"}, "parecer": {"type": "string"}},
@@ -134,7 +135,6 @@ ROTULOS = {
     "salvar_parecer": "Salvando o parecer",
     "consultar_cnpj": "Consultando o CNPJ na Receita",
     "consultar_lei": "Lendo a legislação",
-    "lembrar": "Guardando na memória",
     "COMPOSIO_SEARCH_TOOLS": "Procurando a ação no app",
     "COMPOSIO_MULTI_EXECUTE_TOOL": "Executando no app",
     "COMPOSIO_MANAGE_CONNECTIONS": "Verificando a conexão do app",
@@ -146,7 +146,6 @@ class Conversa:
     id: str
     user_id: str
     tenant_id: str
-    historico: list[types.Content] = field(default_factory=list)
     # Já tem título no banco; evita trocar o título a cada mensagem.
     titulada: bool = False
     conexoes: composio_tools.ConexoesConversa | None = None
@@ -154,21 +153,29 @@ class Conversa:
 
 
 _conversas: dict[str, Conversa] = {}
-_tarefas: set[asyncio.Task] = set()
+_banco = None
+
+REGRAS_MEMORIA = (
+    "Guarde só fatos duradouros que o contador contar sobre si, o escritório ou os clientes: regime "
+    "tributário, CNPJ, ramo de atuação, estado ou município, porte, sistemas que usa e preferências de "
+    "resposta. Não guarde perguntas do momento, valores de simulações, senhas, chaves ou dados de cartão. "
+    "Escreva cada memória em português, numa frase curta."
+)
 
 
-def _declaracoes(ferramentas: list[dict]) -> list[types.Tool]:
-    """Ferramentas no formato do Gemini, a partir do JSON Schema de cada uma."""
-    return [
-        types.Tool(
-            function_declarations=[
-                types.FunctionDeclaration(
-                    name=f["name"], description=f.get("description", ""), parameters_json_schema=f["input_schema"]
-                )
-                for f in ferramentas
-            ]
-        )
-    ]
+def banco():
+    """Banco do Agno: Postgres do Supabase em produção; SQLite local se a conexão não estiver configurada."""
+    global _banco
+    if _banco is None:
+        url = get_settings().supabase_db_url
+        if url:
+            # O Agno usa SQLAlchemy com o driver psycopg.
+            url = re.sub(r"^postgres(ql)?(\+\w+)?://", "postgresql+psycopg://", url)
+            _banco = AsyncPostgresDb(db_url=url, db_schema="agno")
+        else:
+            log.warning("SUPABASE_DB_URL vazia: histórico e memória do Dimy ficam num SQLite local.")
+            _banco = AsyncSqliteDb(db_file="/tmp/eteria-agno.db")
+    return _banco
 
 
 def _resposta_ferramenta(saida: str) -> dict:
@@ -187,7 +194,7 @@ def _limpar_expiradas() -> None:
 
 
 async def obter_conversa(conversa_id: str, usuario: supabase_db.Usuario) -> Conversa:
-    """Conversa em memória ou, depois de um reinício do servidor, recarregada do banco."""
+    """Dados da conversa (dono, título, conectores). O histórico do modelo fica com o Agno."""
     _limpar_expiradas()
     conversa = _conversas.get(conversa_id)
     if conversa is None:
@@ -198,13 +205,8 @@ async def obter_conversa(conversa_id: str, usuario: supabase_db.Usuario) -> Conv
             salva = None
         if salva and salva["user_id"] != usuario.id:
             raise PermissionError("Esta conversa pertence a outro usuário.")
-        historico = [
-            # Conversas gravadas antes da correção guardaram o resultado das ferramentas como "tool".
-            types.Content.model_validate({**c, "role": "user" if c.get("role") == "tool" else c.get("role")})
-            for c in (salva or {}).get("historico", [])
-        ]
         conversa = _conversas[conversa_id] = Conversa(
-            id=conversa_id, user_id=usuario.id, tenant_id=usuario.tenant_id, historico=historico, titulada=bool(salva)
+            id=conversa_id, user_id=usuario.id, tenant_id=usuario.tenant_id, titulada=bool(salva)
         )
     elif conversa.user_id != usuario.id:
         raise PermissionError("Esta conversa pertence a outro usuário.")
@@ -288,10 +290,6 @@ async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: Rec
         except acervo_leis.NormaNaoEncontrada as erro:
             return json.dumps({"aviso": str(erro)}, ensure_ascii=False)
         return json.dumps(resultado, ensure_ascii=False)
-    if nome == "lembrar":
-        dono = supabase_db.Usuario(id=conversa.user_id, email=None, tenant_id=conversa.tenant_id, nome_escritorio=None)
-        await supabase_db.salvar_memoria(dono, args["fato"])
-        return json.dumps({"status": "guardado"})
     if nome == "salvar_parecer":
         await supabase_db.salvar_relatorio(conversa.tenant_id, args["simulacao_id"], args["parecer"])
         return json.dumps({"status": "salvo"})
@@ -337,25 +335,14 @@ def _leitura(nome: str, args: dict, resposta: dict) -> dict | None:
     return None
 
 
-def _mensagem_de_falha(erro: Exception) -> str:
+def _mensagem_de_falha(erro: object) -> str:
     """Texto para o usuário; o detalhe técnico fica no log do servidor."""
-    if isinstance(erro, genai_errors.APIError):
-        if erro.code == 429:
-            return "Muita gente usando o Dimy agora. Tente de novo em alguns segundos."
-        if erro.code in (401, 403):
-            return "A chave da IA não foi aceita. Avise o suporte da Eteria."
-        return f"Não consegui responder agora (erro {erro.code}). Tente de novo."
+    texto = str(erro)
+    if "429" in texto or "RESOURCE_EXHAUSTED" in texto:
+        return "Muita gente usando o Dimy agora. Tente de novo em alguns segundos."
+    if "401" in texto or "403" in texto or "API key" in texto:
+        return "A chave da IA não foi aceita. Avise o suporte da Eteria."
     return "Não consegui responder agora. Tente de novo."
-
-
-async def _memorizar(conversa: Conversa, mensagem: str, resposta: str, memorias: list[dict]) -> None:
-    try:
-        novos = await gemini.extrair_memorias(mensagem, resposta, [m["conteudo"] for m in memorias])
-        dono = supabase_db.Usuario(id=conversa.user_id, email=None, tenant_id=conversa.tenant_id, nome_escritorio=None)
-        for fato in novos:
-            await supabase_db.salvar_memoria(dono, fato)
-    except Exception:
-        log.exception("Falha ao atualizar a memória do usuário")
 
 
 async def _gravar(conversa: Conversa, mensagem: str, simulacao_id: str | None, oculta: bool, tela: dict) -> None:
@@ -385,7 +372,7 @@ async def _gravar(conversa: Conversa, mensagem: str, simulacao_id: str | None, o
         await supabase_db.salvar_conversa(
             conversa.id,
             dono,
-            [c.model_dump(mode="json", exclude_none=True) for c in conversa.historico],
+            [],  # o histórico do modelo fica nas tabelas do Agno
             mensagens,
             titulo,
         )
@@ -394,133 +381,128 @@ async def _gravar(conversa: Conversa, mensagem: str, simulacao_id: str | None, o
         log.exception("Falha ao gravar a conversa %s", conversa.id)
 
 
+def _ferramentas(conversa: Conversa, engine: ReceitaEngine, pendentes: list[str]) -> list[Function]:
+    """Ferramentas do Dimy no formato do Agno: as próprias e as da sessão da Composio."""
+
+    def criar(especificacao: dict, executar) -> Function:
+        async def entrada(**args):
+            try:
+                if not _entrada_valida(args, especificacao):
+                    raise ValueError("Entrada inválida ou incompleta para a ferramenta.")
+                return await executar(args)
+            except (ErroCalculadora, ValueError, KeyError) as erro:
+                return json.dumps({"erro": str(erro)}, ensure_ascii=False)
+            except Exception as erro:
+                log.exception("Falha na ferramenta %s", especificacao["name"])
+                return json.dumps({"erro": f"Falha ao executar {especificacao['name']}: {erro}"}, ensure_ascii=False)
+
+        return Function(
+            name=especificacao["name"],
+            description=especificacao.get("description", ""),
+            parameters=especificacao["input_schema"],
+            entrypoint=entrada,
+            skip_entrypoint_processing=True,
+        )
+
+    lista = [criar(f, lambda args, nome=f["name"]: _executar_local(conversa, nome, args, engine)) for f in FERRAMENTAS_LOCAIS]
+    if conversa.conexoes:
+
+        async def composio(args: dict, nome: str) -> str:
+            saida, apps = await composio_tools.executar(conversa.conexoes, nome, args)
+            pendentes.extend(apps)
+            return saida
+
+        lista += [criar(f, lambda args, nome=f["name"]: composio(args, nome)) for f in conversa.conexoes.ferramentas]
+    return lista
+
+
+def _criar_agente(conversa: Conversa, engine: ReceitaEngine, pendentes: list[str]) -> Agent:
+    settings = get_settings()
+    return Agent(
+        name="Dimy",
+        model=Gemini(id=settings.modelo_chat, api_key=settings.gemini_api_key),
+        instructions=INSTRUCOES,
+        tools=_ferramentas(conversa, engine, pendentes),
+        tool_call_limit=MAX_CHAMADAS,
+        db=banco(),
+        # Relê as últimas trocas da conversa a cada pergunta.
+        add_history_to_context=True,
+        num_history_runs=settings.historico_trocas,
+        # Memória automática do contador, com um modelo mais barato só para isso.
+        update_memory_on_run=True,
+        add_memories_to_context=True,
+        memory_manager=MemoryManager(
+            model=Gemini(id=settings.modelo_rapido, api_key=settings.gemini_api_key),
+            additional_instructions=REGRAS_MEMORIA,
+        ),
+        markdown=True,
+    )
+
+
+async def listar_memorias(user_id: str) -> list[dict]:
+    memorias = await banco().get_user_memories(user_id=user_id)
+    return [{"id": m.memory_id, "conteudo": m.memory} for m in memorias or []]
+
+
+async def apagar_memoria(user_id: str, memoria_id: str) -> None:
+    await banco().delete_user_memory(memoria_id, user_id=user_id)
+
+
 async def responder(
     conversa: Conversa, mensagem: str, simulacao_id: str | None, engine: ReceitaEngine, oculta: bool = False
 ) -> AsyncIterator[str]:
-    settings = get_settings()
-    # O que aparece na tela, para gravar a conversa e mostrar de novo na lista lateral.
+    # O que aparece na tela, para gravar a conversa e mostrar de novo na lista.
     tela = {"texto": "", "ferramentas": [], "conectar": [], "avisos": [], "leituras": []}
     try:
         await garantir_conexoes(conversa)
-    except Exception as erro:
-        yield _evento("aviso", {"mensagem": f"Conectores indisponíveis agora: {erro}"})
-
-    ferramentas = FERRAMENTAS_LOCAIS + (conversa.conexoes.ferramentas if conversa.conexoes else [])
-    por_nome = {f["name"]: f for f in ferramentas}
-    try:
-        memorias = await supabase_db.listar_memorias(conversa.user_id)
     except Exception:
-        memorias = []
-    instrucoes = INSTRUCOES
-    if memorias:
-        instrucoes += "\nO que você já sabe sobre este contador (memória de conversas anteriores):\n" + "\n".join(
-            f"- {m['conteudo']}" for m in memorias
-        )
-    config = types.GenerateContentConfig(
-        system_instruction=instrucoes,
-        tools=_declaracoes(ferramentas),
-        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-    )
+        # Sem a Composio o Dimy responde normalmente, só sem os apps; o motivo fica no log.
+        log.warning("Conectores indisponíveis nesta conversa", exc_info=True)
+
+    pendentes: list[str] = []  # apps que pediram o botão "Conectar" nesta resposta
+    agente = _criar_agente(conversa, engine, pendentes)
     conteudo = mensagem if not simulacao_id else f"{mensagem}\n\n[simulacao_id em foco: {simulacao_id}]"
-    conversa.historico.append(types.Content(role="user", parts=[types.Part.from_text(text=conteudo)]))
 
-    texto_final = ""
-    for _ in range(MAX_RODADAS):
-        partes: list[types.Part] = []
-        texto = ""
-        falha = None
-        for tentativa in range(2):
-            try:
-                fluxo = await gemini.cliente().aio.models.generate_content_stream(
-                    model=settings.modelo_chat, contents=conversa.historico, config=config
-                )
-                async for pedaco in fluxo:
-                    candidato = pedaco.candidates[0] if pedaco.candidates else None
-                    if not candidato or not candidato.content or not candidato.content.parts:
-                        continue
-                    for parte in candidato.content.parts:
-                        # As partes voltam ao histórico como vieram (inclui as assinaturas de raciocínio).
-                        partes.append(parte)
-                        if parte.text and not parte.thought:
-                            texto += parte.text
-                            tela["texto"] += parte.text
-                            yield _evento("token", {"texto": parte.text})
-                falha = None
-                break
-            except genai_errors.APIError as erro:
-                log.error("Gemini recusou a chamada: %s %s %s", erro.code, erro.status, erro.message)
-                falha = erro
-                # Limite de uso ou instabilidade: tenta mais uma vez, se nada foi mostrado ainda.
-                if tentativa == 0 and not partes and (erro.code == 429 or erro.code >= 500):
-                    await asyncio.sleep(3)
-                    continue
-                break
-            except Exception as erro:
-                log.exception("Falha inesperada no chat")
-                falha = erro
-                break
-        if falha is not None:
-            aviso = _mensagem_de_falha(falha)
-            tela["avisos"].append(aviso)
-            yield _evento("aviso", {"mensagem": aviso})
-            break
-
-        if not partes:
-            aviso = "Não consegui responder a isso. Tente reformular a pergunta."
-            tela["avisos"].append(aviso)
-            yield _evento("aviso", {"mensagem": aviso})
-            break
-        conversa.historico.append(types.Content(role="model", parts=partes))
-        texto_final += texto
-
-        chamadas = [parte.function_call for parte in partes if parte.function_call]
-        if not chamadas:
-            break
-
-        respostas = []
-        for chamada in chamadas:
-            nome = chamada.name or ""
-            args = dict(chamada.args or {})
-            tela["ferramentas"].append({"nome": nome, "rotulo": ROTULOS.get(nome, nome)})
-            yield _evento("ferramenta", {"nome": nome, "rotulo": ROTULOS.get(nome, nome)})
-            try:
-                if not _entrada_valida(args, por_nome.get(nome)):
-                    raise ValueError("Entrada inválida ou incompleta para a ferramenta.")
-                if conversa.conexoes and nome in conversa.conexoes.nomes:
-                    saida, apps = await composio_tools.executar(conversa.conexoes, nome, args)
-                    for app in apps:
-                        tela["conectar"].append(app)
-                        yield _evento("conectar", {"toolkit": app})
-                else:
-                    saida = await _executar_local(conversa, nome, args, engine)
-                resposta = _resposta_ferramenta(saida)
-                leitura = _leitura(nome, args, resposta)
+    try:
+        fluxo = agente.arun(
+            conteudo, stream=True, stream_events=True, user_id=conversa.user_id, session_id=conversa.id
+        )
+        async for evento in fluxo:
+            tipo = getattr(evento, "event", "")
+            if tipo == RunEvent.run_content.value:
+                pedaco = evento.content if isinstance(evento.content, str) else ""
+                if pedaco:
+                    tela["texto"] += pedaco
+                    yield _evento("token", {"texto": pedaco})
+            elif tipo == RunEvent.tool_call_started.value and evento.tool:
+                nome = evento.tool.tool_name or ""
+                tela["ferramentas"].append({"nome": nome, "rotulo": ROTULOS.get(nome, nome)})
+                yield _evento("ferramenta", {"nome": nome, "rotulo": ROTULOS.get(nome, nome)})
+            elif tipo == RunEvent.tool_call_completed.value and evento.tool:
+                leitura = _leitura(evento.tool.tool_name or "", evento.tool.tool_args or {}, _resposta_ferramenta(evento.tool.result))
                 if leitura:
                     tela["leituras"].append(leitura)
                     yield _evento("leitura", leitura)
-            except (ErroCalculadora, ValueError, KeyError) as erro:
-                resposta = {"erro": str(erro)}
-            except Exception as erro:
-                resposta = {"erro": f"Falha ao executar {nome}: {erro}"}
-            # A resposta leva o mesmo id da chamada, quando o modelo informa um.
-            respostas.append(
-                types.Part(function_response=types.FunctionResponse(id=chamada.id, name=nome, response=resposta))
-            )
-        # Todas as respostas da rodada vão juntas. A API do Gemini (AI Studio) só aceita os papéis
-        # "user" e "model": o resultado das ferramentas volta como "user".
-        conversa.historico.append(types.Content(role="user", parts=respostas))
-    else:
-        aviso = "\n\nParei aqui porque a tarefa exigiu etapas demais. Pode me dizer como continuar?"
-        tela["texto"] += aviso
-        yield _evento("token", {"texto": aviso})
-        texto_final += aviso
+                while pendentes:
+                    app = pendentes.pop(0)
+                    tela["conectar"].append(app)
+                    yield _evento("conectar", {"toolkit": app})
+            elif tipo == RunEvent.run_error.value:
+                log.error("Agno informou erro na execução: %s", evento.content)
+                aviso = _mensagem_de_falha(evento.content)
+                tela["avisos"].append(aviso)
+                yield _evento("aviso", {"mensagem": aviso})
+    except Exception as erro:
+        log.exception("Falha no chat do Dimy")
+        aviso = _mensagem_de_falha(erro)
+        tela["avisos"].append(aviso)
+        yield _evento("aviso", {"mensagem": aviso})
+
+    if not tela["texto"] and not tela["avisos"]:
+        aviso = "Não consegui responder a isso. Tente reformular a pergunta."
+        tela["avisos"].append(aviso)
+        yield _evento("aviso", {"mensagem": aviso})
 
     await _gravar(conversa, mensagem, simulacao_id, oculta, tela)
-    if not oculta:
-        # Memória automática: o que o contador contou de duradouro fica para as próximas conversas.
-        tarefa = asyncio.create_task(_memorizar(conversa, mensagem, texto_final, memorias))
-        _tarefas.add(tarefa)  # referência até terminar, para a tarefa não ser descartada
-        tarefa.add_done_callback(_tarefas.discard)
-
-    yield _evento("sugestoes", {"itens": await gemini.sugerir_perguntas(mensagem, texto_final)})
+    yield _evento("sugestoes", {"itens": await gemini.sugerir_perguntas(mensagem, tela["texto"])})
     yield _evento("fim", {})

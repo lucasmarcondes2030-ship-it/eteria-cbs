@@ -264,26 +264,3 @@ async def mensagens_da_conversa(user_id: str, conversa_id: str) -> list[dict] | 
 async def apagar_conversa(user_id: str, conversa_id: str) -> None:
     db = await cliente_servico()
     await db.table("conversas").delete().eq("id", conversa_id).eq("user_id", user_id).execute()
-
-
-# Memória ---------------------------------------------------------------------------------
-
-
-async def listar_memorias(user_id: str) -> list[dict]:
-    db = await cliente_servico()
-    resposta = await (
-        db.table("memorias_usuario").select("id, conteudo, created_at").eq("user_id", user_id).order("created_at").execute()
-    )
-    return resposta.data or []
-
-
-async def salvar_memoria(usuario: Usuario, conteudo: str) -> None:
-    db = await cliente_servico()
-    await db.table("memorias_usuario").insert(
-        {"user_id": usuario.id, "tenant_id": usuario.tenant_id, "conteudo": conteudo.strip()[:500]}
-    ).execute()
-
-
-async def apagar_memoria(user_id: str, memoria_id: str) -> None:
-    db = await cliente_servico()
-    await db.table("memorias_usuario").delete().eq("id", memoria_id).eq("user_id", user_id).execute()

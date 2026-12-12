@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_anon_key: str = ""
     supabase_service_role_key: str = ""
+    # Conexão direta ao Postgres do Supabase, usada pelo Agno para histórico e memória do Dimy
+    # (Project Settings → Database → Connection string, modo Session, porta 5432).
+    # Vazia, o Agno usa um SQLite local, que se perde quando o servidor reinicia.
+    supabase_db_url: str = ""
 
     # true: calculadora em Java no mesmo contêiner; false: versão online oficial da Receita.
     calculadora_local: bool = True
@@ -29,6 +33,8 @@ class Settings(BaseSettings):
     modelo_chat: str = "gemini-3.8-flash"
     modelo_extracao: str = "gemini-3.8-flash"
     modelo_rapido: str = "gemini-3.5-flash-lite"
+    # Quantas trocas anteriores da conversa o Dimy relê a cada pergunta.
+    historico_trocas: int = 10
     modelo_embed: str = "gemini-embedding-2"
     # Precisa ser igual à dimensão da coluna embedding em documentos_fiscais_rag.
     dimensao_embed: int = 1536

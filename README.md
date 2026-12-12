@@ -90,6 +90,18 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # Window
 cd frontend && npm install && npm run dev                                # http://localhost:3000
 ```
 
+## Agente com Agno
+
+O Dimy é um agente [Agno](https://docs.agno.com) sobre o Gemini (`backend/services/agente.py`):
+
+- **Histórico:** o Agno guarda cada conversa (sessão) e relê as últimas `HISTORICO_TROCAS` trocas a cada pergunta.
+- **Memória:** depois de cada resposta, um Gemini mais barato (`MODELO_RAPIDO`) atualiza o que o Dimy sabe do
+  contador (regime, CNPJs, ramo, preferências). A lista "O que o Dimy lembra" lê e apaga essas memórias.
+- **Ferramentas:** as próprias do Dimy e as da sessão da Composio, com o esquema JSON de cada uma.
+- **Banco:** o Agno cria suas tabelas no schema `agno` do Postgres do Supabase, pela variável `SUPABASE_DB_URL`
+  (Project Settings → Database → Connection string, modo **Session**, porta 5432). Sem ela, usa um SQLite local
+  que se perde quando o servidor reinicia.
+
 ## Consulta de qualquer norma federal
 
 Além da base vetorial da reforma, o Dimy tem a ferramenta `consultar_lei`: lê na hora qualquer norma
