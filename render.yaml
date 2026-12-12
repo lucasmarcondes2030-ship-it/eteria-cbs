@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: eteria-cbs
+    runtime: docker
+    plan: standard
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: RECEITA_CALC_INTERNAL_URL
+        value: http://127.0.0.1:8080/api/calculadora
+      - key: RECEITA_CALC_HEALTH_URL
+        value: http://127.0.0.1:9101/health
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: COMPOSIO_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: APP_BASE_URL
+        sync: false

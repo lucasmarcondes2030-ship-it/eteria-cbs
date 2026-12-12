@@ -1,0 +1,132 @@
+@import "tailwindcss";
+
+/* Tokens do design system Eteria (Business OS v1.0, tema escuro, grade de 8px) */
+@theme {
+  --color-obsidian: #090908;
+  --color-surface: #141418;
+  --color-raised: #18181b;
+  --color-border-dark: #1f1f24;
+  --color-pure-white: #ffffff;
+  --color-electric-purple: #8b5cf6;
+  --color-core-blue: #0066ff;
+  --color-signal-orange: #ff6b00;
+  --color-muted-grey: #71717a;
+  --color-success: #22c55e;
+  --color-danger: #ef4444;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono-eteria), ui-monospace, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --text-display: 32px;
+  --text-h1: 32px;
+  --text-h2: 24px;
+  --text-sub: 18px;
+  --text-body: 14px;
+  --text-code: 13px;
+}
+
+@utility bg-ia-gradient {
+  background-image: linear-gradient(90deg, #ff6b00 0%, #0066ff 100%);
+}
+
+@utility text-ia-gradient {
+  background-image: linear-gradient(90deg, #ff6b00 0%, #0066ff 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+html,
+body {
+  background: var(--color-obsidian);
+  color: var(--color-pure-white);
+  font-size: var(--text-body);
+}
+
+::selection {
+  background: rgb(139 92 246 / 0.4);
+}
+
+/* Barra de rolagem discreta no tema escuro */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-dark) transparent;
+}
+
+/* Conteúdo Markdown das respostas do assistente */
+.markdown {
+  line-height: 1.65;
+}
+.markdown > * + * {
+  margin-top: 12px;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3 {
+  font-weight: 600;
+  margin-top: 20px;
+}
+.markdown h1 { font-size: 20px; }
+.markdown h2 { font-size: 18px; }
+.markdown h3 { font-size: 16px; }
+.markdown ul { list-style: disc; padding-left: 20px; }
+.markdown ol { list-style: decimal; padding-left: 20px; }
+.markdown li + li { margin-top: 4px; }
+.markdown strong { font-weight: 600; color: #fff; }
+.markdown a { color: #8b5cf6; text-decoration: underline; }
+.markdown code {
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  background: var(--color-raised);
+  border: 1px solid var(--color-border-dark);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.markdown pre {
+  background: var(--color-raised);
+  border: 1px solid var(--color-border-dark);
+  border-radius: 8px;
+  padding: 12px 16px;
+  overflow-x: auto;
+}
+.markdown pre code { border: 0; padding: 0; background: none; }
+.markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  display: block;
+  overflow-x: auto;
+}
+.markdown th,
+.markdown td {
+  border-bottom: 1px solid var(--color-border-dark);
+  padding: 8px 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+.markdown th {
+  color: var(--color-muted-grey);
+  font-weight: 500;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.markdown blockquote {
+  border-left: 2px solid var(--color-electric-purple);
+  padding-left: 12px;
+  color: #d4d4d8;
+}
+
+@keyframes pulso {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+.digitando span {
+  animation: pulso 1.2s infinite;
+}
+.digitando span:nth-child(2) { animation-delay: 0.2s; }
+.digitando span:nth-child(3) { animation-delay: 0.4s; }
