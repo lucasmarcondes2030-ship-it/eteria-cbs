@@ -15,6 +15,7 @@ import {
 } from "@/lib/conectores";
 import { AGENTE, AvatarAgente } from "./AvatarAgente";
 import { BarraLateral, type Memoria, type SimulacaoResumo } from "./BarraLateral";
+import type { Postit } from "./QuadroPostits";
 import { ComposioAuthModal, type Acesso } from "./ComposioAuthModal";
 import { FileUploader } from "./FileUploader";
 import { Historico, type ConversaResumo } from "./Historico";
@@ -59,6 +60,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   const [simulacoes, setSimulacoes] = useState<SimulacaoResumo[]>([]);
   const [conversas, setConversas] = useState<ConversaResumo[]>([]);
   const [memorias, setMemorias] = useState<Memoria[]>([]);
+  const [postits, setPostits] = useState<Postit[]>([]);
   const [artefatoAberto, setArtefatoAberto] = useState<Leitura | null>(null);
   const [pedidoMenu, setPedidoMenu] = useState(0);
   const [pedidoHistorico, setPedidoHistorico] = useState(0);
@@ -76,6 +78,7 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
     api<ConversaResumo[]>("/api/conversas").then(setConversas).catch(() => {});
     api<Memoria[]>("/api/memorias").then(setMemorias).catch(() => {});
     api<SimulacaoResumo[]>("/api/simulacoes").then(setSimulacoes).catch(() => {});
+    api<Postit[]>("/api/postits").then(setPostits).catch(() => {});
   }, []);
   useEffect(carregarListas, [carregarListas]);
 
@@ -332,6 +335,8 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
         escritorio={escritorio}
         simulacoes={simulacoes}
         memorias={memorias}
+        postits={postits}
+        setPostits={setPostits}
         aoSimular={() => setMostrarUpload(true)}
         aoConectores={abrirConectores}
         aoAbrirSimulacao={abrirSimulacao}

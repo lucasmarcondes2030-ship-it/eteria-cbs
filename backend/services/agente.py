@@ -75,6 +75,16 @@ Apps do contador (Gmail, Agenda, Drive, Docs, Planilhas, Meet, Outlook, Teams, O
 - Antes de enviar e-mail, criar arquivo ou marcar reunião, confirme destinatário e conteúdo, a menos que o
   contador já tenha dado tudo na mensagem.
 
+Post-its do contador
+- O quadro de post-its do contador vem no contexto, com o id de cada um. É o que ele quer ter à vista:
+  prazos, pendências, dados de clientes, lembretes. Use para responder.
+- Cole um post-it (colar_postit) quando o contador pedir para anotar, lembrar ou guardar algo, ou quando
+  combinarem um prazo ou pendência concreta. Texto curto, até 2 linhas, começando pelo que importa.
+  Cor: amarelo lembrete, rosa prazo ou urgente, azul dado de cliente, verde resolvido, laranja tributo,
+  roxo ideia. Avise em uma frase que colou.
+- Edite (editar_postit) ou apague (apagar_postit) só quando o contador pedir ou disser que algo foi
+  resolvido. Não duplique um post-it que já existe: edite o existente.
+
 Memória
 - Você lembra do que o contador contou em conversas anteriores (regime, clientes, estado). Use isso para
   personalizar, sem repetir de volta o que ele já sabe.
@@ -151,6 +161,32 @@ FERRAMENTAS_LOCAIS = [
         ["tipo"],
     ),
     _ferramenta(
+        "colar_postit",
+        "Cola um post-it no quadro do contador, à vista na barra lateral. Use para prazos, pendências, "
+        "lembretes e dados de clientes que ele queira guardar.",
+        {
+            "texto": {"type": "string", "description": "Texto curto do post-it, até 200 caracteres"},
+            "cor": {"type": "string", "enum": list(supabase_db.CORES_POSTIT)},
+        },
+        ["texto"],
+    ),
+    _ferramenta(
+        "editar_postit",
+        "Muda o texto ou a cor de um post-it do quadro, pelo id que aparece no contexto.",
+        {
+            "id": {"type": "string"},
+            "texto": {"type": "string"},
+            "cor": {"type": "string", "enum": list(supabase_db.CORES_POSTIT)},
+        },
+        ["id"],
+    ),
+    _ferramenta(
+        "apagar_postit",
+        "Tira um post-it do quadro, pelo id que aparece no contexto. Só quando o contador pedir.",
+        {"id": {"type": "string"}},
+        ["id"],
+    ),
+    _ferramenta(
         "salvar_parecer",
         "Salva o parecer executivo em Markdown junto da simulação, para consulta e envio.",
         {"simulacao_id": {"type": "string"}, "parecer": {"type": "string"}},
@@ -167,6 +203,9 @@ ROTULOS = {
     "consultar_cnpj": "Consultando o CNPJ na Receita",
     "consultar_lei": "Lendo a legislação",
     "pesquisar_novidades": "Pesquisando novidades",
+    "colar_postit": "Colando um post-it",
+    "editar_postit": "Editando um post-it",
+    "apagar_postit": "Tirando um post-it",
     "COMPOSIO_SEARCH_TOOLS": "Procurando a ação no app",
     "COMPOSIO_MULTI_EXECUTE_TOOL": "Executando no app",
     "COMPOSIO_MANAGE_CONNECTIONS": "Verificando a conexão do app",
@@ -269,6 +308,15 @@ def _entrada_valida(entrada, ferramenta: dict | None) -> bool:
 
 
 async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: ReceitaEngine) -> str:
+    if nome == "colar_postit":
+        postit = await supabase_db.criar_postit(conversa.user_id, conversa.tenant_id, args["texto"], args.get("cor") or "amarelo", "dimy")
+        return json.dumps({"colado": True, "id": postit["id"]}, ensure_ascii=False)
+    if nome == "editar_postit":
+        postit = await supabase_db.atualizar_postit(conversa.user_id, args["id"], args.get("texto"), args.get("cor"))
+        return json.dumps({"editado": True} if postit else {"erro": "Post-it não encontrado ou sem mudança."}, ensure_ascii=False)
+    if nome == "apagar_postit":
+        apagado = await supabase_db.apagar_postit(conversa.user_id, args["id"])
+        return json.dumps({"apagado": True} if apagado else {"erro": "Post-it não encontrado."}, ensure_ascii=False)
     if nome == "pesquisar_novidades":
         return json.dumps(await gemini.pesquisar_novidades(args["pergunta"]), ensure_ascii=False)
     if nome == "buscar_legislacao":
@@ -459,7 +507,14 @@ def _ferramentas(conversa: Conversa, engine: ReceitaEngine, pendentes: list[str]
     return lista
 
 
-def _criar_agente(conversa: Conversa, engine: ReceitaEngine, pendentes: list[str]) -> Agent:
+def _quadro(postits: list[dict]) -> str:
+    if not postits:
+        return "Quadro de post-its do contador: vazio."
+    linhas = [f"- [{p['id']}] ({p['cor']}) {p['texto']}" for p in postits[:40]]
+    return "Quadro de post-its do contador (id, cor, texto):\n" + "\n".join(linhas)
+
+
+def _criar_agente(conversa: Conversa, engine: ReceitaEngine, pendentes: list[str], postits: list[dict] | None = None) -> Agent:
     settings = get_settings()
     return Agent(
         name="Dimy",
@@ -481,6 +536,7 @@ def _criar_agente(conversa: Conversa, engine: ReceitaEngine, pendentes: list[str
         markdown=True,
         # Data e hora de hoje no contexto, para situar a transição da reforma.
         add_datetime_to_context=True,
+        additional_context=_quadro(postits or []),
     )
 
 
@@ -505,7 +561,13 @@ async def responder(
         log.warning("Conectores indisponíveis nesta conversa", exc_info=True)
 
     pendentes: list[str] = []  # apps que pediram o botão "Conectar" nesta resposta
-    agente = _criar_agente(conversa, engine, pendentes)
+    try:
+        postits = await supabase_db.listar_postits(conversa.user_id)
+    except Exception:
+        # Sem a tabela de post-its o Dimy responde normalmente; o motivo fica no log.
+        log.warning("Post-its indisponíveis", exc_info=True)
+        postits = []
+    agente = _criar_agente(conversa, engine, pendentes, postits)
     conteudo = mensagem if not simulacao_id else f"{mensagem}\n\n[simulacao_id em foco: {simulacao_id}]"
 
     try:
