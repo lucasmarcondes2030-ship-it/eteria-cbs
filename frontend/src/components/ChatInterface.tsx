@@ -22,6 +22,7 @@ import { Historico, type ConversaResumo } from "./Historico";
 import { MenuMais } from "./MenuMais";
 import { Avisos } from "./Avisos";
 import { Carteira } from "./Carteira";
+import { ResumoDia } from "./ResumoDia";
 import { ArtefatoCompacto, CartaoLeitura, PainelArtefato, type Leitura } from "./Artefatos";
 
 type Ferramenta = { nome: string; rotulo: string };
@@ -41,6 +42,7 @@ type Mensagem = {
 const SIMULAR = "Simular uma nota fiscal";
 const PEDIDOS_COMUNS = [
   SIMULAR,
+  "Qual é o meu resumo do dia?",
   "Como o Split Payment afeta o caixa do meu cliente?",
   "O que muda em 2027 com a CBS?",
   "Consulte o CNPJ de um cliente e diga o regime dele",
@@ -66,6 +68,8 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
   const [artefatoAberto, setArtefatoAberto] = useState<Leitura | null>(null);
   const [carteiraAberta, setCarteiraAberta] = useState(false);
   const [avisosAbertos, setAvisosAbertos] = useState(false);
+  // Muda ao fechar a Carteira ou os Avisos, para o resumo do dia refletir o que o contador fez.
+  const [versaoResumo, setVersaoResumo] = useState(0);
   const [pedidoMenu, setPedidoMenu] = useState(0);
   const [pedidoHistorico, setPedidoHistorico] = useState(0);
   const [appModal, setAppModal] = useState<string | null>(null);
@@ -421,6 +425,17 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
                     </div>
                   </div>
                 )}
+                {vazio && (
+                  <ResumoDia
+                    key={versaoResumo}
+                    aoAvisos={() => setAvisosAbertos(true)}
+                    aoCarteira={() => setCarteiraAberta(true)}
+                    aoPerguntar={(t) => {
+                      setTexto(t);
+                      setTimeout(() => campo.current?.focus(), 0);
+                    }}
+                  />
+                )}
                 {mensagens.map((m) => (
                   <MensagemView key={m.id} m={m} aoConectar={setAppModal} aoAbrir={setArtefatoAberto} />
                 ))}
@@ -549,13 +564,22 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
 
       <Carteira
         aberto={carteiraAberta}
-        aoFechar={() => setCarteiraAberta(false)}
+        aoFechar={() => {
+          if (carteiraAberta) setVersaoResumo((v) => v + 1);
+          setCarteiraAberta(false);
+        }}
         aoPerguntar={(t) => {
           setTexto(t);
           setTimeout(() => campo.current?.focus(), 0);
         }}
       />
-      <Avisos aberto={avisosAbertos} aoFechar={() => setAvisosAbertos(false)} />
+      <Avisos
+        aberto={avisosAbertos}
+        aoFechar={() => {
+          if (avisosAbertos) setVersaoResumo((v) => v + 1);
+          setAvisosAbertos(false);
+        }}
+      />
       <PainelArtefato item={artefatoAberto} aoFechar={() => setArtefatoAberto(null)} />
       <ComposioAuthModal toolkit={appModal} aoFechar={() => setAppModal(null)} aoConfirmar={confirmarAcesso} />
     </div>

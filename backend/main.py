@@ -22,7 +22,7 @@ from backend.schemas.chat_schema import (
     EscritorioRequest,
 )
 from backend.schemas.fiscal_schema import SimulacaoRequest, SimulacaoResponse
-from backend.services import agente, avisos, carteira, composio_tools, notas_clientes, gemini, opencnpj, supabase_db
+from backend.services import agente, avisos, carteira, composio_tools, notas_clientes, gemini, opencnpj, resumo_dia, supabase_db
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 from backend.services.supabase_db import Usuario, usuario_atual, usuario_com_escritorio
@@ -354,6 +354,11 @@ class AvisoEdicao(BaseModel):
 
 class EnvioAvisos(BaseModel):
     ids: list[str] = Field(min_length=1, max_length=100)
+
+
+@app.get("/api/resumo-dia")
+async def resumo_do_dia(usuario: Usuario = Depends(usuario_com_escritorio)):
+    return await resumo_dia.resumo(usuario.tenant_id)
 
 
 @app.get("/api/avisos")
