@@ -19,7 +19,8 @@ def hoje_brasilia() -> date:
 
 
 def _data_extenso(d: date) -> str:
-    return f"{DIAS_SEMANA[d.weekday()]}, {d.day} de {MESES[d.month - 1]}"
+    texto = f"{DIAS_SEMANA[d.weekday()]}, {d.day} de {MESES[d.month - 1]}"
+    return texto[0].upper() + texto[1:]
 
 
 def _plural(n: int, um: str, varios: str) -> str:
@@ -155,7 +156,7 @@ def montar_resumo(clientes: list[dict], lista_avisos: list[dict], notas_semana: 
             "meis": len(meis),
             "avisos_pendentes": len(pendentes),
             "avisos_enviados_7d": len(enviados_semana),
-            "notas_7d": len(notas_semana),
+            "notas_enviadas_7d": len(notas_semana),
             "vendas_7d": round(sum(float(n.get("valor_total") or 0) for n in vendas), 2),
         },
         "em_dia": not any(t["urgencia"] in ("alta", "media") for t in tarefas),

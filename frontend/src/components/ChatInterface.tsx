@@ -391,6 +391,17 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
             >
               <div className="mx-auto w-full max-w-[760px] space-y-6">
                 {vazio && (
+                  <ResumoDia
+                    key={versaoResumo}
+                    aoAvisos={() => setAvisosAbertos(true)}
+                    aoCarteira={() => setCarteiraAberta(true)}
+                    aoPerguntar={(t) => {
+                      setTexto(t);
+                      setTimeout(() => campo.current?.focus(), 0);
+                    }}
+                  />
+                )}
+                {vazio && (
                   <div className="rounded-2xl border border-border-dark bg-gradient-to-b from-electric-purple/10 to-surface/40 p-5">
                     <div className="flex items-center gap-4">
                       <AvatarAgente tamanho={56} />
@@ -424,17 +435,6 @@ export function ChatInterface({ email, escritorio }: { email: string | null; esc
                       ))}
                     </div>
                   </div>
-                )}
-                {vazio && (
-                  <ResumoDia
-                    key={versaoResumo}
-                    aoAvisos={() => setAvisosAbertos(true)}
-                    aoCarteira={() => setCarteiraAberta(true)}
-                    aoPerguntar={(t) => {
-                      setTexto(t);
-                      setTimeout(() => campo.current?.focus(), 0);
-                    }}
-                  />
                 )}
                 {mensagens.map((m) => (
                   <MensagemView key={m.id} m={m} aoConectar={setAppModal} aoAbrir={setArtefatoAberto} />
