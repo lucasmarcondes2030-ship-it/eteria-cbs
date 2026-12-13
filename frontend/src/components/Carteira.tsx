@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileUp, Loader2, MessageSquare, Plus, Search, Trash2, Users, X } from "lucide-react";
+import { ChevronDown, FileStack, FileUp, Loader2, MessageSquare, Plus, Search, Trash2, Users, X } from "lucide-react";
 import { api, brl } from "@/lib/api";
 
 type Triagem = { categoria: string; rotulo: string; acao: string; prioridade: number };
@@ -12,6 +12,8 @@ export type Cliente = {
   email: string | null;
   telefone: string | null;
   faturamento_anual: number | null;
+  faturamento_notas_12m: number | null;
+  notas_12m: number;
   situacao_cadastral: string | null;
   opcao_mei: boolean | null;
   opcao_simples: boolean | null;
@@ -19,6 +21,19 @@ export type Cliente = {
   uf: string | null;
   triagem: Triagem;
 };
+type NotaCliente = {
+  id: string;
+  papel: "venda" | "compra";
+  tipo_documento: string | null;
+  numero: string | null;
+  data_emissao: string | null;
+  emitente_nome: string | null;
+  destinatario_nome: string | null;
+  valor_total: number;
+  cbs: number | null;
+  ibs: number | null;
+};
+type ResultadoEnvio = { arquivo: string; status: "ok" | "repetida" | "erro"; cliente?: string | null; papel?: string; erro?: string; aviso?: string | null };
 type Resumo = { total: number; categorias: { categoria: string; rotulo: string; prioridade: number; quantidade: number }[] };
 type Entrada = { documento: string; nome?: string; faturamento_anual?: number | null; email?: string; telefone?: string };
 
@@ -97,6 +112,9 @@ export function Carteira({ aberto, aoFechar, aoPerguntar }: { aberto: boolean; a
   const [salvando, setSalvando] = useState(false);
   const [editandoFat, setEditandoFat] = useState<{ id: string; valor: string } | null>(null);
   const arquivo = useRef<HTMLInputElement>(null);
+  const arquivoNotas = useRef<HTMLInputElement>(null);
+  const [envio, setEnvio] = useState<{ feitas: number; total: number; resultados: ResultadoEnvio[] } | null>(null);
+  const [aberta, setAberta] = useState<{ id: string; notas: NotaCliente[] | null } | null>(null);
 
   const carregar = useCallback(async () => {
     setCarregando(true);
@@ -172,6 +190,40 @@ export function Carteira({ aberto, aoFechar, aoPerguntar }: { aberto: boolean; a
     }
   }
 
+  /** Manda as notas em envios de 10, com barra de progresso; XML é lido sem IA. */
+  async function enviarNotas(lista: File[]) {
+    const POR_ENVIO = 10;
+    setEnvio({ feitas: 0, total: lista.length, resultados: [] });
+    setAviso(null);
+    for (let i = 0; i < lista.length; i += POR_ENVIO) {
+      const parte = lista.slice(i, i + POR_ENVIO);
+      const dados = new FormData();
+      parte.forEach((f) => dados.append("arquivos", f));
+      let resultados: ResultadoEnvio[];
+      try {
+        resultados = (await api<{ resultados: ResultadoEnvio[] }>("/api/notas/lote", { method: "POST", body: dados })).resultados;
+      } catch (e) {
+        resultados = parte.map((f) => ({ arquivo: f.name, status: "erro" as const, erro: (e as Error).message }));
+      }
+      setEnvio((v) => v && { ...v, feitas: v.feitas + parte.length, resultados: [...v.resultados, ...resultados] });
+    }
+    if (arquivoNotas.current) arquivoNotas.current.value = "";
+    setAberta(null);
+    carregar();
+  }
+
+  async function alternarNotas(c: Cliente) {
+    if (aberta?.id === c.id) return setAberta(null);
+    setAberta({ id: c.id, notas: null });
+    try {
+      const notas = await api<NotaCliente[]>(`/api/notas?cliente_id=${c.id}`);
+      setAberta((a) => (a?.id === c.id ? { id: c.id, notas } : a));
+    } catch (e) {
+      setAviso({ texto: (e as Error).message, erro: true });
+      setAberta(null);
+    }
+  }
+
   async function salvarFaturamento() {
     if (!editandoFat) return;
     const { id, valor } = editandoFat;
@@ -220,6 +272,22 @@ export function Carteira({ aberto, aoFechar, aoPerguntar }: { aberto: boolean; a
           >
             <FileUp size={15} /> Importar planilha
           </button>
+          <button
+            onClick={() => arquivoNotas.current?.click()}
+            disabled={!!envio && envio.feitas < envio.total}
+            title="XML, PDF ou foto das notas dos clientes. Cada nota vai para o cliente certo pelo CNPJ."
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-dark px-3 py-2 text-sm hover:bg-raised disabled:opacity-50"
+          >
+            <FileStack size={15} /> Enviar notas
+          </button>
+          <input
+            ref={arquivoNotas}
+            type="file"
+            multiple
+            accept=".xml,text/xml,application/xml,application/pdf,image/png,image/jpeg,image/webp"
+            className="hidden"
+            onChange={(e) => e.target.files?.length && enviarNotas(Array.from(e.target.files))}
+          />
           <input ref={arquivo} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => e.target.files?.[0] && importar(e.target.files[0])} />
           <button onClick={aoFechar} aria-label="Fechar" className="rounded-lg p-1.5 text-muted-grey hover:bg-raised hover:text-pure-white">
             <X size={18} />
@@ -259,6 +327,41 @@ export function Carteira({ aberto, aoFechar, aoPerguntar }: { aberto: boolean; a
             </p>
           )}
 
+          {envio && (
+            <div className="mt-3 rounded-xl border border-border-dark bg-surface p-4">
+              <div className="flex items-center justify-between text-sm">
+                <span>
+                  {envio.feitas < envio.total ? "Lendo e calculando as notas..." : "Envio concluído"} · {envio.feitas} de {envio.total}
+                </span>
+                {envio.feitas >= envio.total && (
+                  <button onClick={() => setEnvio(null)} aria-label="Fechar o resumo do envio" className="text-muted-grey hover:text-pure-white">
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-raised">
+                <div className="h-full bg-core-blue transition-all" style={{ width: `${(envio.feitas / Math.max(envio.total, 1)) * 100}%` }} />
+              </div>
+              {envio.feitas >= envio.total && (
+                <div className="mt-3 text-[13px] leading-6 text-[#d4d4d8]">
+                  <p>
+                    {envio.resultados.filter((r) => r.status === "ok").length} nova(s) ·{" "}
+                    {envio.resultados.filter((r) => r.status === "repetida").length} já enviada(s) ·{" "}
+                    {envio.resultados.filter((r) => r.status === "erro").length} com erro
+                  </p>
+                  {envio.resultados
+                    .filter((r) => r.status === "erro" || r.aviso)
+                    .slice(0, 6)
+                    .map((r, i) => (
+                      <p key={i} className="text-signal-orange">
+                        {r.arquivo}: {r.erro ?? r.aviso}
+                      </p>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {novo && (
             <div className="mt-4 grid gap-2 rounded-xl border border-border-dark bg-surface p-4 sm:grid-cols-6">
               <input autoFocus placeholder="CPF ou CNPJ *" value={novo.documento} onChange={(e) => setNovo({ ...novo, documento: e.target.value })} className={`${campo} sm:col-span-2`} />
@@ -291,6 +394,7 @@ export function Carteira({ aberto, aoFechar, aoPerguntar }: { aberto: boolean; a
                   <br />
                   <code className="text-[#d4d4d8]">nome; documento; faturamento; email; telefone</code>.
                   <br />O Dimy completa os CNPJs com a Receita e mostra quem precisa agir.
+                  <br />Ou clique em <b>Enviar notas</b>: cada nota (XML, PDF ou foto) entra no cliente certo pelo CNPJ.
                 </>
               ) : (
                 "Nenhum cliente com esse filtro."
@@ -333,6 +437,12 @@ export function Carteira({ aberto, aoFechar, aoPerguntar }: { aberto: boolean; a
                         {c.faturamento_anual != null ? `${brl(c.faturamento_anual)} / ano` : "Informar faturamento"}
                       </button>
                     )}
+                    {c.notas_12m > 0 && (
+                      <button onClick={() => alternarNotas(c)} className="inline-flex items-center gap-1 text-[12px] text-[#93c5fd] hover:underline">
+                        {c.notas_12m} nota(s) · {brl(c.faturamento_notas_12m ?? 0)} em 12 meses
+                        <ChevronDown size={12} className={`transition ${aberta?.id === c.id ? "rotate-180" : ""}`} />
+                      </button>
+                    )}
                     <div className="flex gap-1">
                       <button
                         onClick={() => {
@@ -350,6 +460,40 @@ export function Carteira({ aberto, aoFechar, aoPerguntar }: { aberto: boolean; a
                       </button>
                     </div>
                   </div>
+                  {aberta?.id === c.id && (
+                    <div className="basis-full rounded-lg border border-border-dark bg-surface/60 px-3 py-2">
+                      {aberta.notas === null ? (
+                        <p className="py-2 text-xs text-muted-grey">Carregando as notas...</p>
+                      ) : aberta.notas.length === 0 ? (
+                        <p className="py-2 text-xs text-muted-grey">Nenhuma nota deste cliente.</p>
+                      ) : (
+                        <table className="w-full text-left text-[12px]">
+                          <thead className="text-muted-grey">
+                            <tr>
+                              <th className="py-1 font-normal">Data</th>
+                              <th className="font-normal">Nota</th>
+                              <th className="font-normal">Com quem</th>
+                              <th className="text-right font-normal">Valor</th>
+                              <th className="text-right font-normal">CBS + IBS (2027)</th>
+                            </tr>
+                          </thead>
+                          <tbody className="font-mono">
+                            {aberta.notas.map((n) => (
+                              <tr key={n.id} className="border-t border-border-dark">
+                                <td className="py-1">{n.data_emissao ? new Date(n.data_emissao + "T12:00").toLocaleDateString("pt-BR") : "—"}</td>
+                                <td>
+                                  <span className={n.papel === "venda" ? "text-[#86efac]" : "text-[#fdba74]"}>{n.papel}</span> {n.tipo_documento} {n.numero}
+                                </td>
+                                <td className="max-w-[220px] truncate font-sans">{n.papel === "venda" ? n.destinatario_nome : n.emitente_nome}</td>
+                                <td className="text-right">{brl(n.valor_total)}</td>
+                                <td className="text-right">{n.cbs == null ? "—" : brl((n.cbs ?? 0) + (n.ibs ?? 0))}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
