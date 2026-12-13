@@ -3,6 +3,7 @@
 A calculadora roda no mesmo contêiner, na porta 8080. Este módulo traduz a nota extraída
 pelo OCR para o formato de operação da calculadora e resume o resultado.
 """
+import asyncio
 import re
 import unicodedata
 import uuid
@@ -14,6 +15,24 @@ from backend.config import get_settings
 from backend.schemas.fiscal_schema import ClassificacaoItem, NotaFiscalSchema, TributosCalculados
 
 ESTADOS_CALCULADOS = {"CALCULADO", "CALCULO_SIMULADO"}
+
+
+def _parece_json(resposta: httpx.Response) -> bool:
+    try:
+        resposta.json()
+        return True
+    except ValueError:
+        return False
+
+
+def _json(resposta: httpx.Response, onde: str):
+    try:
+        return resposta.json()
+    except ValueError as erro:
+        trecho = " ".join(resposta.text.split())[:160]
+        raise ErroCalculadora(
+            f"A calculadora da Receita respondeu fora do formato em {onde} ({resposta.status_code}): {trecho or 'resposta vazia'}"
+        ) from erro
 
 
 class ErroCalculadora(Exception):
@@ -39,11 +58,23 @@ class ReceitaEngine:
         self._ufs: dict[str, int] | None = None
         self._municipios: dict[str, dict[str, int]] = {}
 
+    async def _pedir(self, metodo: str, caminho: str, **kwargs) -> httpx.Response:
+        """Chama a calculadora e tenta mais uma vez quando a Receita devolve erro passageiro (429, 5xx)
+        ou uma página que não é JSON (bloqueio ou manutenção do servidor piloto)."""
+        resposta = None
+        for tentativa in range(2):
+            resposta = await self.cliente.request(metodo, f"{self.base}{caminho}", **kwargs)
+            passageiro = resposta.status_code == 429 or resposta.status_code >= 500 or not _parece_json(resposta)
+            if not passageiro or tentativa == 1:
+                return resposta
+            await asyncio.sleep(1.5)
+        return resposta
+
     async def _get(self, caminho: str, **params):
-        resposta = await self.cliente.get(f"{self.base}{caminho}", params=params)
+        resposta = await self._pedir("GET", caminho, params=params)
         if resposta.status_code >= 400:
             raise ErroCalculadora(f"GET {caminho} falhou ({resposta.status_code}): {resposta.text[:300]}")
-        return resposta.json()
+        return _json(resposta, caminho)
 
     async def saudavel(self) -> bool:
         try:
@@ -115,8 +146,8 @@ class ReceitaEngine:
             "vCOFINS": t.valor_cofins,
             "vICMS": t.valor_icms,
         }
-        resposta = await self.cliente.post(f"{self.base}/base-calculo/base-calculo-unificada", json=payload)
-        if resposta.status_code >= 400:
+        resposta = await self._pedir("POST", "/base-calculo/base-calculo-unificada", json=payload)
+        if resposta.status_code >= 400 or not _parece_json(resposta):
             return 1.0, [f"Base unificada indisponível ({resposta.status_code}); usado o valor do item."]
         dados = resposta.json()
         return _num(dados.get("baseRG")) / t.valor_produtos, list(dados.get("avisos", []))
@@ -171,7 +202,7 @@ class ReceitaEngine:
             "uf": local.uf.upper(),
             "itens": itens,
         }
-        resposta = await self.cliente.post(f"{self.base}/observabilidade/regime-geral", json=operacao)
+        resposta = await self._pedir("POST", "/observabilidade/regime-geral", json=operacao)
         if resposta.status_code >= 400:
             raise ErroCalculadora(f"Calculadora recusou a operação ({resposta.status_code}): {resposta.text[:500]}")
         aviso_simulado = resposta.headers.get("x-warning-dados-simulados")
@@ -180,7 +211,7 @@ class ReceitaEngine:
             avisos.append(
                 f"Cálculo simulado pela Receita com alíquotas de referência, ainda não definitivas (aviso {aviso_simulado})."
             )
-        return self._resumir(resposta.json(), avisos, bool(aviso_simulado))
+        return self._resumir(_json(resposta, "regime-geral"), avisos, bool(aviso_simulado))
 
     @staticmethod
     def _resumir(dados: dict, avisos: list[str], simulado: bool) -> TributosCalculados:
