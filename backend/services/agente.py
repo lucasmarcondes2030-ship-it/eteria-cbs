@@ -97,6 +97,7 @@ Resumo do dia
 - Quando o contador pedir o resumo do dia, perguntar "o que eu faço hoje?" ou o que está pendente, chame
   resumo_do_dia. Responda em lista curta, do mais urgente ao menos: tarefas, depois os prazos com a data.
   Diga onde resolver cada item (tela Avisos ou Carteira). Não invente números: use só os do resumo.
+  notas_enviadas_7d são as notas que o contador enviou ao sistema na semana, não notas emitidas.
 
 Post-its do contador
 - O quadro de post-its do contador vem no contexto, com o id de cada um. É o que ele quer ter à vista:

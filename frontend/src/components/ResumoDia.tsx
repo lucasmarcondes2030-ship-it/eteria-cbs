@@ -18,7 +18,7 @@ type Resumo = {
   data_extenso: string;
   tarefas: Tarefa[];
   prazos: Prazo[];
-  numeros: { clientes: number; meis: number; avisos_pendentes: number; avisos_enviados_7d: number; notas_7d: number; vendas_7d: number };
+  numeros: { clientes: number; meis: number; avisos_pendentes: number; avisos_enviados_7d: number; notas_enviadas_7d: number; vendas_7d: number };
   em_dia: boolean;
 };
 
@@ -71,7 +71,7 @@ export function ResumoDia({
         </span>
         <div className="mr-auto">
           <p className="text-[15px] font-semibold">Resumo do dia</p>
-          <p className="text-xs capitalize text-muted-grey">{resumo?.data_extenso ?? "Hoje"}</p>
+          <p className="text-xs text-muted-grey">{resumo?.data_extenso ?? "Hoje"}</p>
         </div>
         <button onClick={carregar} disabled={carregando} aria-label="Atualizar o resumo" className="rounded-lg p-2 text-muted-grey hover:bg-raised disabled:opacity-50">
           {carregando ? <Loader2 size={16} className="animate-spin" /> : <RotateCw size={16} />}
@@ -144,7 +144,7 @@ export function ResumoDia({
                 ["Clientes", String(n.clientes)],
                 ["Avisos a enviar", String(n.avisos_pendentes)],
                 ["Enviados (7 dias)", String(n.avisos_enviados_7d)],
-                ["Notas (7 dias)", n.vendas_7d ? `${n.notas_7d} · ${brl(n.vendas_7d)}` : String(n.notas_7d)],
+                ["Notas enviadas (7 dias)", n.vendas_7d ? `${n.notas_enviadas_7d} · ${brl(n.vendas_7d)} em vendas` : String(n.notas_enviadas_7d)],
               ].map(([rotulo, valor]) => (
                 <div key={rotulo} className="rounded-xl bg-raised/50 px-3 py-2">
                   <p className="text-[11px] text-muted-grey">{rotulo}</p>
