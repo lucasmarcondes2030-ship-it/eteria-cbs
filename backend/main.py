@@ -330,9 +330,11 @@ async def enviar_notas(
             nome = arquivo.filename or "nota"
             try:
                 return await lote.processar(await arquivo.read(), arquivo.content_type or "", nome)
-            except Exception:
+            except Exception as erro:
                 log.exception("Falha ao processar a nota %s", nome)
-                return {"arquivo": nome, "status": "erro", "erro": "Falha inesperada ao processar esta nota."}
+                # O motivo vai na resposta (sem dados sensíveis) para o contador e o suporte entenderem.
+                motivo = getattr(erro, "message", None) or str(erro) or erro.__class__.__name__
+                return {"arquivo": nome, "status": "erro", "erro": f"Falha ao processar: {motivo[:200]}"}
 
     resultados = await asyncio.gather(*(uma(a) for a in arquivos))
     await notas_clientes.atualizar_faturamento(usuario.tenant_id, lote.tocados)
