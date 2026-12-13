@@ -191,7 +191,15 @@ export function Carteira({ aberto, aoFechar, aoPerguntar }: { aberto: boolean; a
   }
 
   /** Manda as notas em envios de 10, com barra de progresso; XML é lido sem IA. */
-  async function enviarNotas(lista: File[]) {
+  async function enviarNotas(todas: File[]) {
+    // Só XML: leitura exata, sem IA. PDF e foto seguem no "Simular nota", um por vez.
+    const lista = todas.filter((f) => f.name.toLowerCase().endsWith(".xml"));
+    const ignorados = todas.length - lista.length;
+    if (!lista.length) {
+      setAviso({ texto: "Envie arquivos XML de notas. PDF e foto podem ser simulados um por vez em Simular nota.", erro: true });
+      if (arquivoNotas.current) arquivoNotas.current.value = "";
+      return;
+    }
     const POR_ENVIO = 10;
     setEnvio({ feitas: 0, total: lista.length, resultados: [] });
     setAviso(null);
@@ -208,6 +216,7 @@ export function Carteira({ aberto, aoFechar, aoPerguntar }: { aberto: boolean; a
       setEnvio((v) => v && { ...v, feitas: v.feitas + parte.length, resultados: [...v.resultados, ...resultados] });
     }
     if (arquivoNotas.current) arquivoNotas.current.value = "";
+    if (ignorados) setAviso({ texto: `${ignorados} arquivo(s) fora do formato XML ficaram de fora.`, erro: true });
     setAberta(null);
     carregar();
   }
@@ -275,7 +284,7 @@ export function Carteira({ aberto, aoFechar, aoPerguntar }: { aberto: boolean; a
           <button
             onClick={() => arquivoNotas.current?.click()}
             disabled={!!envio && envio.feitas < envio.total}
-            title="XML, PDF ou foto das notas dos clientes. Cada nota vai para o cliente certo pelo CNPJ."
+            title="XML das notas dos clientes (NF-e, NFC-e ou NFS-e). Cada nota vai para o cliente certo pelo CNPJ."
             className="inline-flex items-center gap-1.5 rounded-lg border border-border-dark px-3 py-2 text-sm hover:bg-raised disabled:opacity-50"
           >
             <FileStack size={15} /> Enviar notas
@@ -284,7 +293,7 @@ export function Carteira({ aberto, aoFechar, aoPerguntar }: { aberto: boolean; a
             ref={arquivoNotas}
             type="file"
             multiple
-            accept=".xml,text/xml,application/xml,application/pdf,image/png,image/jpeg,image/webp"
+            accept=".xml,text/xml,application/xml"
             className="hidden"
             onChange={(e) => e.target.files?.length && enviarNotas(Array.from(e.target.files))}
           />
@@ -394,7 +403,7 @@ export function Carteira({ aberto, aoFechar, aoPerguntar }: { aberto: boolean; a
                   <br />
                   <code className="text-[#d4d4d8]">nome; documento; faturamento; email; telefone</code>.
                   <br />O Dimy completa os CNPJs com a Receita e mostra quem precisa agir.
-                  <br />Ou clique em <b>Enviar notas</b>: cada nota (XML, PDF ou foto) entra no cliente certo pelo CNPJ.
+                  <br />Ou clique em <b>Enviar notas</b>: cada XML de nota entra no cliente certo pelo CNPJ.
                 </>
               ) : (
                 "Nenhum cliente com esse filtro."

@@ -1,4 +1,4 @@
-"""Notas dos clientes enviadas em massa: leitura (XML sem IA; PDF e imagem pela Eteria IA), ligação
+"""Notas dos clientes enviadas em massa: leitura do XML (sem IA), ligação
 com a carteira, simulação de CBS e IBS e faturamento dos últimos 12 meses de cada cliente.
 
 Quem é o cliente da nota:
@@ -87,6 +87,8 @@ class Lote:
     async def processar(self, conteudo: bytes, content_type: str, nome_arquivo: str) -> dict:
         resultado = {"arquivo": nome_arquivo}
         origem = _origem(nome_arquivo, content_type)
+        if origem != "xml":
+            return {**resultado, "status": "erro", "erro": "Envie o XML da nota. PDF e foto podem ser simulados um por vez em Simular nota."}
         try:
             nota = notas_xml.ler(conteudo) if origem == "xml" else await gemini.extrair_nota(conteudo, content_type)
         except (notas_xml.ErroXml, gemini.ErroLeitura) as erro:
