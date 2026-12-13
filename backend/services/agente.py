@@ -21,7 +21,7 @@ from agno.run.agent import RunEvent
 from agno.tools.function import Function
 
 from backend.config import get_settings
-from backend.services import acervo_leis, avisos, carteira, composio_tools, notas_clientes, gemini, opencnpj, rag_fiscal, supabase_db
+from backend.services import acervo_leis, avisos, carteira, composio_tools, notas_clientes, gemini, opencnpj, rag_fiscal, resumo_dia, supabase_db
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 
@@ -92,6 +92,11 @@ Avisos aos clientes
   MEI, teto do MEI, pedir faturamento, regularizar). Você nunca envia: o contador revisa e envia na tela
   Avisos (e-mail pelo Gmail dele ou WhatsApp). Depois de preparar, diga quantos ficaram e onde revisar.
 - listar_avisos mostra o que está pendente, para responder "quem eu preciso avisar?".
+
+Resumo do dia
+- Quando o contador pedir o resumo do dia, perguntar "o que eu faço hoje?" ou o que está pendente, chame
+  resumo_do_dia. Responda em lista curta, do mais urgente ao menos: tarefas, depois os prazos com a data.
+  Diga onde resolver cada item (tela Avisos ou Carteira). Não invente números: use só os do resumo.
 
 Post-its do contador
 - O quadro de post-its do contador vem no contexto, com o id de cada um. É o que ele quer ter à vista:
@@ -221,6 +226,13 @@ FERRAMENTAS_LOCAIS = [
         [],
     ),
     _ferramenta(
+        "resumo_do_dia",
+        "Resumo do dia do contador: tarefas por urgência (avisos a enviar, clientes que pedem ação), prazos "
+        "que chegam (CNPJ da pessoa física, DAS e declaração do MEI) e números da carteira.",
+        {},
+        [],
+    ),
+    _ferramenta(
         "colar_postit",
         "Cola um post-it no quadro do contador, à vista na barra lateral. Use para prazos, pendências, "
         "lembretes e dados de clientes que ele queira guardar.",
@@ -269,6 +281,7 @@ ROTULOS = {
     "resumo_notas_cliente": "Lendo as notas do cliente",
     "preparar_avisos": "Preparando os avisos",
     "listar_avisos": "Consultando os avisos",
+    "resumo_do_dia": "Montando o resumo do dia",
     "editar_postit": "Editando um post-it",
     "apagar_postit": "Tirando um post-it",
     "COMPOSIO_SEARCH_TOOLS": "Procurando a ação no app",
@@ -407,6 +420,8 @@ async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: Rec
             },
             ensure_ascii=False,
         )
+    if nome == "resumo_do_dia":
+        return json.dumps(await resumo_dia.resumo(conversa.tenant_id), ensure_ascii=False)
     if nome == "colar_postit":
         postit = await supabase_db.criar_postit(conversa.user_id, conversa.tenant_id, args["texto"], args.get("cor") or "amarelo", "dimy")
         return json.dumps({"colado": True, "id": postit["id"]}, ensure_ascii=False)
