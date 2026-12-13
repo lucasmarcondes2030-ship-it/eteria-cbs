@@ -3,6 +3,7 @@
 A calculadora roda no mesmo contêiner, na porta 8080. Este módulo traduz a nota extraída
 pelo OCR para o formato de operação da calculadora e resume o resultado.
 """
+import re
 import unicodedata
 import uuid
 from datetime import date
@@ -64,6 +65,8 @@ class ReceitaEngine:
         return codigo
 
     async def codigo_municipio(self, uf: str, nome: str) -> int:
+        if re.fullmatch(r"\d{7}", nome or ""):
+            return int(nome)  # XML de NFS-e já traz o código IBGE
         uf = uf.upper()
         if uf not in self._municipios:
             lista = await self._get("/dados-abertos/ufs/municipios", siglaUf=uf)

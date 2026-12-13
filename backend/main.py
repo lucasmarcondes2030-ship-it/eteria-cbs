@@ -1,4 +1,5 @@
 """API do Eteria CBS: OCR de notas, simulação da reforma, chat agêntico e integrações."""
+import asyncio
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -21,7 +22,7 @@ from backend.schemas.chat_schema import (
     EscritorioRequest,
 )
 from backend.schemas.fiscal_schema import SimulacaoRequest, SimulacaoResponse
-from backend.services import agente, carteira, composio_tools, gemini, opencnpj, supabase_db
+from backend.services import agente, carteira, composio_tools, notas_clientes, gemini, opencnpj, supabase_db
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 from backend.services.supabase_db import Usuario, usuario_atual, usuario_com_escritorio
@@ -310,6 +311,37 @@ async def editar_cliente(cliente_id: str, dados: ClienteEntrada, usuario: Usuari
 @app.delete("/api/clientes/{cliente_id}", status_code=204)
 async def apagar_cliente(cliente_id: str, usuario: Usuario = Depends(usuario_com_escritorio)):
     await carteira.apagar(usuario.tenant_id, cliente_id)
+
+
+@app.post("/api/notas/lote")
+async def enviar_notas(
+    arquivos: list[UploadFile] = File(...),
+    usuario: Usuario = Depends(usuario_com_escritorio),
+    eng: ReceitaEngine = Depends(engine),
+):
+    """Até 10 notas por envio (XML, PDF ou imagem); a tela manda o resto em envios seguidos."""
+    if len(arquivos) > notas_clientes.LIMITE_POR_ENVIO:
+        raise HTTPException(422, f"Envie até {notas_clientes.LIMITE_POR_ENVIO} notas por vez.")
+    lote = notas_clientes.Lote(usuario.tenant_id, usuario.id, eng, await carteira.listar(usuario.tenant_id))
+    limite = asyncio.Semaphore(3)
+
+    async def uma(arquivo: UploadFile) -> dict:
+        async with limite:
+            nome = arquivo.filename or "nota"
+            try:
+                return await lote.processar(await arquivo.read(), arquivo.content_type or "", nome)
+            except Exception:
+                log.exception("Falha ao processar a nota %s", nome)
+                return {"arquivo": nome, "status": "erro", "erro": "Falha inesperada ao processar esta nota."}
+
+    resultados = await asyncio.gather(*(uma(a) for a in arquivos))
+    await notas_clientes.atualizar_faturamento(usuario.tenant_id, lote.tocados)
+    return {"resultados": resultados}
+
+
+@app.get("/api/notas")
+async def notas(cliente_id: str | None = None, usuario: Usuario = Depends(usuario_com_escritorio)):
+    return await notas_clientes.listar(usuario.tenant_id, cliente_id)
 
 
 @app.post("/api/chat")

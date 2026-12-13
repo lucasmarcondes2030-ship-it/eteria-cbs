@@ -21,7 +21,7 @@ from agno.run.agent import RunEvent
 from agno.tools.function import Function
 
 from backend.config import get_settings
-from backend.services import acervo_leis, carteira, composio_tools, gemini, opencnpj, rag_fiscal, supabase_db
+from backend.services import acervo_leis, carteira, composio_tools, notas_clientes, gemini, opencnpj, rag_fiscal, supabase_db
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 
@@ -82,6 +82,8 @@ Carteira de clientes do contador
   ("CNPJ técnico") a partir de 01/01/2027; MEI perto ou acima do teto; Simples; regime regular.
 - Ajude o contador a agir: quem procurar primeiro, o que dizer ao cliente MEI ou autônomo em linguagem
   simples, e o próximo passo concreto. Cole um post-it com o prazo quando combinarem uma ação.
+- As notas que o contador envia ficam ligadas a cada cliente; o faturamento dos últimos 12 meses vem
+  delas. Use resumo_notas_cliente para vendas, compras e CBS/IBS simulados de um cliente.
 - Os limites (teto do MEI e do nanoempreendedor) estão em conferência: se o contador perguntar o valor
   exato, use pesquisar_novidades.
 
@@ -193,6 +195,13 @@ FERRAMENTAS_LOCAIS = [
         [],
     ),
     _ferramenta(
+        "resumo_notas_cliente",
+        "Resumo das notas enviadas de um cliente da carteira: quantidade, vendas, compras e CBS/IBS simulados "
+        "para 2027, com as últimas notas.",
+        {"busca": {"type": "string", "description": "Nome, CPF ou CNPJ do cliente"}},
+        ["busca"],
+    ),
+    _ferramenta(
         "colar_postit",
         "Cola um post-it no quadro do contador, à vista na barra lateral. Use para prazos, pendências, "
         "lembretes e dados de clientes que ele queira guardar.",
@@ -238,6 +247,7 @@ ROTULOS = {
     "colar_postit": "Colando um post-it",
     "cadastrar_cliente": "Cadastrando o cliente",
     "listar_clientes": "Consultando a carteira",
+    "resumo_notas_cliente": "Lendo as notas do cliente",
     "editar_postit": "Editando um post-it",
     "apagar_postit": "Tirando um post-it",
     "COMPOSIO_SEARCH_TOOLS": "Procurando a ação no app",
@@ -349,6 +359,18 @@ async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: Rec
         clientes = await carteira.listar(conversa.tenant_id, args.get("categoria"), args.get("busca"))
         return json.dumps(
             {"quantidade": len(clientes), "clientes": [_cliente_curto(c) for c in clientes[:40]]}, ensure_ascii=False
+        )
+    if nome == "resumo_notas_cliente":
+        achados = await carteira.listar(conversa.tenant_id, busca=args["busca"])
+        if not achados:
+            return json.dumps({"aviso": "Nenhum cliente da carteira com esse nome ou documento."}, ensure_ascii=False)
+        cliente = achados[0]
+        notas = await notas_clientes.listar(conversa.tenant_id, cliente["id"], limite=500)
+        ultimas = [
+            {k: n.get(k) for k in ("papel", "numero", "data_emissao", "valor_total", "cbs", "ibs")} for n in notas[:10]
+        ]
+        return json.dumps(
+            {"cliente": _cliente_curto(cliente), **notas_clientes.resumo(notas), "ultimas": ultimas}, ensure_ascii=False, default=str
         )
     if nome == "colar_postit":
         postit = await supabase_db.criar_postit(conversa.user_id, conversa.tenant_id, args["texto"], args.get("cor") or "amarelo", "dimy")
@@ -555,6 +577,8 @@ def _cliente_curto(c: dict) -> dict:
         "nome": c.get("nome"),
         "documento": c.get("documento"),
         "faturamento_anual": c.get("faturamento_anual"),
+        "faturamento_notas_12m": c.get("faturamento_notas_12m"),
+        "notas_12m": c.get("notas_12m"),
         "mei": c.get("opcao_mei"),
         "simples": c.get("opcao_simples"),
         "situacao": c.get("situacao_cadastral"),

@@ -55,8 +55,9 @@ def cpf_valido(cpf: str) -> bool:
 def triar(cliente: dict) -> dict:
     """Categoria, rótulo, ação recomendada e prioridade (1 é mais urgente)."""
     config = get_settings()
-    faturamento = cliente.get("faturamento_anual")
-    faturamento = float(faturamento) if faturamento is not None else None
+    # Vale o maior entre o informado e o das notas de venda dos últimos 12 meses (o teto não espera).
+    valores = [float(v) for v in (cliente.get("faturamento_anual"), cliente.get("faturamento_notas_12m")) if v is not None]
+    faturamento = max(valores) if valores else None
 
     def resultado(categoria: str, acao: str) -> dict:
         return {"categoria": categoria, "acao": acao, **CATEGORIAS[categoria]}
