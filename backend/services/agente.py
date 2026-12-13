@@ -21,7 +21,7 @@ from agno.run.agent import RunEvent
 from agno.tools.function import Function
 
 from backend.config import get_settings
-from backend.services import acervo_leis, carteira, composio_tools, notas_clientes, gemini, opencnpj, rag_fiscal, supabase_db
+from backend.services import acervo_leis, avisos, carteira, composio_tools, notas_clientes, gemini, opencnpj, rag_fiscal, supabase_db
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 
@@ -86,6 +86,12 @@ Carteira de clientes do contador
   delas. Use resumo_notas_cliente para vendas, compras e CBS/IBS simulados de um cliente.
 - Os limites (teto do MEI e do nanoempreendedor) estão em conferência: se o contador perguntar o valor
   exato, use pesquisar_novidades.
+
+Avisos aos clientes
+- preparar_avisos cria os rascunhos para a carteira inteira (CNPJ da pessoa física, DAS e declaração do
+  MEI, teto do MEI, pedir faturamento, regularizar). Você nunca envia: o contador revisa e envia na tela
+  Avisos (e-mail pelo Gmail dele ou WhatsApp). Depois de preparar, diga quantos ficaram e onde revisar.
+- listar_avisos mostra o que está pendente, para responder "quem eu preciso avisar?".
 
 Post-its do contador
 - O quadro de post-its do contador vem no contexto, com o id de cada um. É o que ele quer ter à vista:
@@ -202,6 +208,19 @@ FERRAMENTAS_LOCAIS = [
         ["busca"],
     ),
     _ferramenta(
+        "preparar_avisos",
+        "Prepara os rascunhos de avisos para os clientes da carteira, conforme a triagem e o calendário do MEI. "
+        "Não envia nada: o contador revisa e envia na tela Avisos.",
+        {},
+        [],
+    ),
+    _ferramenta(
+        "listar_avisos",
+        "Lista os avisos pendentes de envio aos clientes, com cliente, tipo e prazo.",
+        {},
+        [],
+    ),
+    _ferramenta(
         "colar_postit",
         "Cola um post-it no quadro do contador, à vista na barra lateral. Use para prazos, pendências, "
         "lembretes e dados de clientes que ele queira guardar.",
@@ -248,6 +267,8 @@ ROTULOS = {
     "cadastrar_cliente": "Cadastrando o cliente",
     "listar_clientes": "Consultando a carteira",
     "resumo_notas_cliente": "Lendo as notas do cliente",
+    "preparar_avisos": "Preparando os avisos",
+    "listar_avisos": "Consultando os avisos",
     "editar_postit": "Editando um post-it",
     "apagar_postit": "Tirando um post-it",
     "COMPOSIO_SEARCH_TOOLS": "Procurando a ação no app",
@@ -371,6 +392,20 @@ async def _executar_local(conversa: Conversa, nome: str, args: dict, engine: Rec
         ]
         return json.dumps(
             {"cliente": _cliente_curto(cliente), **notas_clientes.resumo(notas), "ultimas": ultimas}, ensure_ascii=False, default=str
+        )
+    if nome == "preparar_avisos":
+        return json.dumps(await avisos.gerar(conversa.tenant_id), ensure_ascii=False)
+    if nome == "listar_avisos":
+        pendentes = await avisos.listar(conversa.tenant_id)
+        return json.dumps(
+            {
+                "pendentes": len(pendentes),
+                "avisos": [
+                    {"cliente": a["cliente"].get("nome"), "tipo": a["tipo_rotulo"], "prazo": a["prazo"], "tem_email": bool(a["cliente"].get("email"))}
+                    for a in pendentes[:40]
+                ],
+            },
+            ensure_ascii=False,
         )
     if nome == "colar_postit":
         postit = await supabase_db.criar_postit(conversa.user_id, conversa.tenant_id, args["texto"], args.get("cor") or "amarelo", "dimy")
