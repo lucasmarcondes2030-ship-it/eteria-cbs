@@ -22,7 +22,7 @@ from backend.schemas.chat_schema import (
     EscritorioRequest,
 )
 from backend.schemas.fiscal_schema import SimulacaoRequest, SimulacaoResponse
-from backend.services import agente, carteira, composio_tools, notas_clientes, gemini, opencnpj, supabase_db
+from backend.services import agente, avisos, carteira, composio_tools, notas_clientes, gemini, opencnpj, supabase_db
 from backend.services.receita_engine import ErroCalculadora, ReceitaEngine
 from backend.services.split_payment import calcular_split_payment
 from backend.services.supabase_db import Usuario, usuario_atual, usuario_com_escritorio
@@ -344,6 +344,42 @@ async def enviar_notas(
 @app.get("/api/notas")
 async def notas(cliente_id: str | None = None, usuario: Usuario = Depends(usuario_com_escritorio)):
     return await notas_clientes.listar(usuario.tenant_id, cliente_id)
+
+
+class AvisoEdicao(BaseModel):
+    mensagem: str | None = Field(default=None, max_length=4000)
+    status: str | None = Field(default=None, pattern="^(pendente|enviado|descartado)$")
+    canal: str | None = Field(default=None, pattern="^(email|whatsapp|manual)$")
+
+
+class EnvioAvisos(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=100)
+
+
+@app.get("/api/avisos")
+async def listar_avisos(status: str | None = "pendente", usuario: Usuario = Depends(usuario_com_escritorio)):
+    return await avisos.listar(usuario.tenant_id, status or None)
+
+
+@app.post("/api/avisos/gerar")
+async def gerar_avisos(usuario: Usuario = Depends(usuario_com_escritorio)):
+    return await avisos.gerar(usuario.tenant_id, usuario.nome_escritorio)
+
+
+@app.patch("/api/avisos/{aviso_id}")
+async def editar_aviso(aviso_id: str, dados: AvisoEdicao, usuario: Usuario = Depends(usuario_com_escritorio)):
+    aviso = await avisos.atualizar(usuario.tenant_id, aviso_id, dados.model_dump())
+    if not aviso:
+        raise HTTPException(404, "Aviso não encontrado.")
+    return aviso
+
+
+@app.post("/api/avisos/enviar-email")
+async def enviar_avisos_email(dados: EnvioAvisos, usuario: Usuario = Depends(usuario_com_escritorio)):
+    try:
+        return await avisos.enviar_por_email(usuario.tenant_id, usuario.id, dados.ids)
+    except avisos.GmailDesconectado as erro:
+        raise HTTPException(409, str(erro)) from erro
 
 
 @app.post("/api/chat")

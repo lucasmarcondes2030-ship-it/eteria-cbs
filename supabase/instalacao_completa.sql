@@ -352,13 +352,43 @@ update storage.buckets
 set allowed_mime_types = array['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'application/xml', 'text/xml']
 where id = 'notas-fiscais';
 
--- 9. Conferência: deve listar 12 tabelas, 2 funções, vector(1536) e o bucket --------------
+-- 8. Avisos aos clientes: o Dimy prepara, o contador revisa e envia (e-mail ou WhatsApp).
+create table if not exists public.avisos_clientes (
+    id uuid primary key default gen_random_uuid(),
+    tenant_id uuid not null references public.tenants_contabeis(id) on delete cascade,
+    cliente_id uuid not null references public.clientes_escritorio(id) on delete cascade,
+    tipo text not null,          -- cnpj_pf, das_mei, dasn_simei, teto_mei, pedir_faturamento, regularizar...
+    referencia text not null,    -- período do aviso (ex.: 2027-01), para não repetir o mesmo aviso
+    titulo text not null,
+    mensagem text not null check (length(mensagem) between 1 and 4000),
+    prazo date,
+    status text not null default 'pendente' check (status in ('pendente', 'enviado', 'descartado')),
+    canal text check (canal in ('email', 'whatsapp', 'manual')),
+    enviado_em timestamptz,
+    erro_envio text,
+    created_at timestamptz not null default now(),
+    atualizado_em timestamptz not null default now(),
+    unique (cliente_id, tipo, referencia)
+);
+create index if not exists idx_avisos_clientes_tenant on public.avisos_clientes(tenant_id, status, prazo);
+
+alter table public.avisos_clientes enable row level security;
+
+drop policy if exists "Escritorio le os avisos dos clientes" on public.avisos_clientes;
+create policy "Escritorio le os avisos dos clientes"
+    on public.avisos_clientes for select to authenticated
+    using (tenant_id in (select public.meus_tenants()));
+
+grant select, insert, update, delete on public.avisos_clientes to service_role;
+grant select on public.avisos_clientes to authenticated;
+
+-- 9. Conferência: deve listar 13 tabelas, 2 funções, vector(1536) e o bucket --------------
 select 'tabela' as tipo, table_name as nome
 from information_schema.tables
 where table_schema = 'public'
   and table_name in ('tenants_contabeis', 'membros_escritorio', 'simulacoes_fiscais',
                      'documentos_fiscais_rag', 'leads_eteria_cbs', 'empresas_cnpj',
-                     'conversas', 'mensagens_conversa', 'memorias_usuario', 'postits', 'clientes_escritorio', 'notas_clientes')
+                     'conversas', 'mensagens_conversa', 'memorias_usuario', 'postits', 'clientes_escritorio', 'notas_clientes', 'avisos_clientes')
 union all
 select 'funcao', proname from pg_proc where proname in ('meus_tenants', 'match_documentos_fiscais')
 union all
