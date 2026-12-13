@@ -116,6 +116,10 @@ class Lote:
         except httpx.HTTPError:
             log.warning("Calculadora indisponível para %s", nome_arquivo, exc_info=True)
             aviso = "Sem simulação: a calculadora da Receita não respondeu."
+        except Exception as erro:
+            # Resposta inesperada da calculadora não impede guardar a nota.
+            log.warning("Falha no cálculo de %s", nome_arquivo, exc_info=True)
+            aviso = f"Sem simulação: {erro.__class__.__name__}"
 
         try:
             tipo = "application/xml" if origem == "xml" else content_type
